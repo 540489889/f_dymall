@@ -3,8 +3,11 @@ library;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:get/get.dart';
 import './module/drama.dart';
 import '../../components/task_countdown.dart';
+import '../../controller/main_tab.dart';
+import '../../controller/video_store.dart';
 import '../../utils/content.dart';
 
 class VideoPage extends StatefulWidget {
@@ -38,6 +41,34 @@ class _VideoPageState extends State<VideoPage> {
                   bottom: false,
                   child: TaskCountdownCircle(),
                 ),
+              ),
+              // 全屏短剧模式(首页热门短剧「更多」进入, 底部tabBar已隐藏):
+              // 左上角关闭按钮, 点击恢复tabBar并回首页(没有它全屏模式下无法离开视频tab)
+              Positioned(
+                top: MediaQuery.of(context).padding.top + 6.0,
+                left: 10.0,
+                child: Obx(() {
+                  if (!VideoStore.to.videoHideTabBar.value) {
+                    return const SizedBox.shrink();
+                  }
+                  return GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () {
+                      VideoStore.to.videoHideTabBar.value = false;
+                      MainTabController.switchTo('home');
+                    },
+                    child: Container(
+                      width: 30.0,
+                      height: 30.0,
+                      decoration: const BoxDecoration(
+                        color: Color(0x66000000),
+                        shape: BoxShape.circle,
+                      ),
+                      alignment: Alignment.center,
+                      child: const Icon(Icons.close, size: 18.0, color: Colors.white),
+                    ),
+                  );
+                }),
               ),
             ],
           ),

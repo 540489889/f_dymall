@@ -35,6 +35,9 @@ import '../../controller/auth_store.dart';
 import '../../controller/app_config.dart';
 import '../../controller/my_preload.dart';
 import '../../api/index.dart';
+import '../../api/pdd.dart';
+import '../../components/hot_drama_section.dart';
+import '../../components/self_support_section.dart';
 import 'package:flutter/services.dart';
 class IndexPage extends StatefulWidget {
   const IndexPage({super.key});
@@ -156,6 +159,8 @@ class _IndexPageState extends State<IndexPage> with SingleTickerProviderStateMix
   int requestSeq = 0;
   // tab 板块的吸顶滚动偏移(SliverLayoutBuilder 布局时记录, 即该 sliver 到达视口顶部的偏移)
   double tabStickyOffset = 0;
+  // 分类栏开始“视觉吸顶”的滚动偏移(扣掉顶部 AppBar 占位), 悬浮专区入口据此显隐
+  double tabPinnedStart = 0;
 
   // iOS 首启网络授权弹窗拦截后, 生命周期 resumed 时自动重试首页数据
   Timer? _resumeRetryTimer;
@@ -182,6 +187,8 @@ class _IndexPageState extends State<IndexPage> with SingleTickerProviderStateMix
   String _livePlayingSrc = '';
   // 直播卡片key: 用于判断卡片是否滚出视口
   final GlobalKey liveCardKey = GlobalKey();
+  // 乐惠自营专区 key: 下拉刷新时同步刷新该板块
+  final GlobalKey<SelfSupportSectionState> selfSupportKey = GlobalKey<SelfSupportSectionState>();
   // 直播预览是否已出首帧(出帧后隐藏封面,避免封面盖住画面)
   final ValueNotifier<bool> liveFirstFrame = ValueNotifier(false);
   // "画面稳定"判定定时器: 见 _scheduleLiveCoverHide
@@ -224,6 +231,11 @@ class _IndexPageState extends State<IndexPage> with SingleTickerProviderStateMix
 
   // 首页 tab 分类(来自 /api/goodscategory/tree 一级分类)
   List<Map<String, dynamic>> categoryList = [];
+  // 拼多多渠道(来自 /pdd/api/goods/recommendType, is_pinduoduo == 1 时替代 categoryList)
+  // * currentCategoryId 在 PDD 模式下复用为 channel_type
+  List<Map<String, dynamic>> pddChannels = [];
+  // /pdd/api/goods/recommend 翻页标识: 首次不传, 后续回传上一次响应值
+  String pddListId = '';
 
   // 首页聚合配置(来自 /api/index/index): 轮播 / 金刚区 / 弹窗
   List bannerList = [];
@@ -273,6 +285,11 @@ void _onScroll() {
 // * refresh = true 为下拉刷新: 用第一页数据整体替换列表,不清空,避免列表闪一下(空态 + 加载中转一圈)
 Future<void> loadMoreData({bool refresh = false}) async {
   if(isLoading || !hasMore) return;
+  // is_pinduoduo == 1: 商品列表走拼多多渠道接口, 不调用 /api/index/goodsList 与 /api/goodssku/page
+  if (AppConfig.to.isPinduoduo) {
+    await loadPddGoods(refresh: refresh);
+    return;
+  }
   setState(() {
     isLoading = true;
   });
@@ -311,8 +328,56 @@ Future<void> loadMoreData({bool refresh = false}) async {
   }
 }
 
-// tab 下标 -> 一级分类id(0 表示推荐 tab)
+// 拼多多商品列表: /pdd/api/goods/recommend
+// * offset 分页(服务端不认 page), total 判断是否还有更多
+Future<void> loadPddGoods({bool refresh = false}) async {
+  if(isLoading || !hasMore) return;
+  setState(() {
+    isLoading = true;
+  });
+  final int seq = requestSeq;
+  final int offset = (page - 1) * pageSize;
+  try {
+    final Map<String, dynamic> res = await PddApi.recommend(
+      channelType: currentCategoryId,
+      offset: offset,
+      limit: pageSize,
+      // 刷新/切渠道时不带; 加载更多回传上一次的 list_id
+      listId: refresh ? null : pddListId,
+    );
+    final List list = res['list'] as List? ?? const <dynamic>[];
+    final int total = int.tryParse('${res['total'] ?? 0}') ?? 0;
+    final List<Map<String, dynamic>> cardList = PddApi.toCardList(list);
+    final String nextListId = '${res['list_id'] ?? ''}';
+    if(!mounted || seq != requestSeq) return;
+    setState(() {
+      pddListId = nextListId;
+      if(refresh) {
+        dataList = cardList;
+      } else {
+        dataList.addAll(cardList);
+      }
+      page += 1;
+      hasMore = offset + cardList.length < total;
+      isLoading = false;
+      firstLoad = false;
+    });
+  } catch (e) {
+    if(!mounted || seq != requestSeq) return;
+    setState(() {
+      isLoading = false;
+      firstLoad = false;
+    });
+    debugPrint('[index]拼多多商品加载失败: $e');
+  }
+}
+
+// tab 下标 -> 一级分类id(0 表示推荐 tab); PDD 模式下返回 channel_type
 int _categoryIdOfTab(int index) {
+  if (AppConfig.to.isPinduoduo) {
+    if (index < 0 || index >= pddChannels.length) return 0;
+    return int.tryParse('${pddChannels[index]['channel_type']}') ?? 0;
+  }
   if(index <= 0) return 0;
   final int position = index - 1;
   if(position >= categoryList.length) return 0;
@@ -330,6 +395,11 @@ void _onTabTap(int index) {
     page = 1;
     hasMore = true;
     isLoading = false;
+    // PDD 渠道切换: 旧 list_id 属于上一渠道, 必须清空
+    pddListId = '';
+    // 高亮药丸依赖选中下标: 清缓存强制重建分类栏
+    _stickyTabsHeader = null;
+    _normalTabsHeader = null;
     // 关键: 不清空 dataList(保留旧商品撑住滚动高度), 否则列表骤缩会被框架 clamp 回顶部;
     // 也不进入 firstLoad 骨架屏, 切换分类只静默替换商品, 无"刷新界面"观感
   });
@@ -364,6 +434,12 @@ Future<void> _scrollToStickyTabs() async {
   );
 }
 
+// 拼多多模式首屏: 先拿渠道 tab, 再按 default 渠道拉第一页商品
+Future<void> _loadPddData() async {
+  await _guard(loadPddChannels());
+  await _guard(loadPddGoods(refresh: true));
+}
+
 // 下拉刷新
 // * 不清空列表: 旧商品一直留在屏幕上,新数据回来后整体替换,避免"列表空白 + 加载中"闪一下
 // * 刷新范围: 商品列表第一页 + 轮播/金刚区 + 分类 + 直播 + 秒杀(倒计时重新对时),全部重新请求
@@ -375,13 +451,23 @@ Future<void> handleRefresh() async {
   isLoading = false;
   isRefreshing = true;
   try {
+    // 先等配置(/api/config/init)到位: is_pinduoduo 决定分类/商品数据源, 不能在拿到它之前乱请求
+    await _guard(AppConfig.to.reload());
     // 并发发起: 逐个 await 会让刷新指示器多停好几秒(每个接口一个往返)
     // * 首屏渲染只依赖这几块, 齐了就关启动图
     await Future.wait(<Future<void>>[
-      _guard(loadMoreData(refresh: true)),
       _guard(loadIndexConfig()),
-      _guard(loadCategory()),
       _guard(loadSeckill()),
+      // 乐惠自营专区与整体刷新同步
+      _guard(selfSupportKey.currentState?.reload() ?? Future<void>.value()),
+      if (AppConfig.to.isPinduoduo)
+        // 拼多多模式: 渠道 tab + 渠道商品, 不请求 /api/goodscategory/tree 与 /api/index/goodsList
+        _loadPddData()
+      else
+        Future.wait(<Future<void>>[
+          _guard(loadMoreData(refresh: true)),
+          _guard(loadCategory()),
+        ]),
     ]);
     // 首屏(商品第一页 + 秒杀板块 + 轮播/金刚区 + 分类)已到位, 但启动图关闭交给 loadLiveRoom 把关:
     // * play=1 时 loadLiveRoom 会先跳进直播间, 再关启动图(避免露出首页);
@@ -1027,6 +1113,42 @@ void initState() {
     }
   }
 
+  // 拼多多渠道 tab: /pdd/api/goods/recommendType
+  // * 返回 list(channel_type / name) 与 default, 直接作为首页分类吸顶条
+  // * currentCategoryId 复用为 channel_type; 下拉刷新时保留用户当前选中的渠道
+  Future<void> loadPddChannels() async {
+    try {
+      final Map<String, dynamic> res = await PddApi.recommendType();
+      final List list = res['list'] as List? ?? const <dynamic>[];
+      if (list.isEmpty || !mounted) return;
+      final List<Map<String, dynamic>> channels = <Map<String, dynamic>>[];
+      for (final dynamic e in list) {
+        if (e is! Map) continue;
+        final int type = int.tryParse('${e['channel_type'] ?? ''}') ?? 0;
+        final String name = '${e['name'] ?? ''}'.trim();
+        if (type > 0 && name.isNotEmpty) {
+          channels.add(<String, dynamic>{'channel_type': type, 'name': name});
+        }
+      }
+      if (channels.isEmpty) return;
+      final List<String> tabs = channels.map((Map<String, dynamic> e) => '${e['name']}').toList();
+      final int defaultType = int.tryParse('${res['default'] ?? ''}') ?? channels.first['channel_type'] as int;
+      final bool selectedValid = channels.any((Map<String, dynamic> e) => e['channel_type'] == currentCategoryId);
+      final int selectedType = selectedValid ? currentCategoryId : defaultType;
+      if (tabs.join('|') == tabList.join('|') && selectedType == currentCategoryId) return;
+      setState(() {
+        pddChannels = channels;
+        tabList = tabs;
+        currentCategoryId = selectedType;
+        // tab 内容变了: 作废吸顶 header 缓存, 否则 TabBar 还是旧的 tabs
+        _stickyTabsHeader = null;
+        _normalTabsHeader = null;
+      });
+    } catch (e) {
+      debugPrint('[index]拼多多渠道加载失败: $e');
+    }
+  }
+
   // 首页 tab 分类: 取一级分类树(/api/goodscategory/tree)
   // * 第一个 tab 固定「推荐」(对应首页瀑布流), 后面接接口返回的分类
   // * 接口失败/为空时不显示分类吸顶条(首页仍是完整的推荐瀑布流), 不内置兜底分类
@@ -1415,17 +1537,135 @@ void initState() {
     );
   }
 
+  // 拼多多风格商品卡片(双列瀑布流): 大图 + 券额角标 + 券后价大字 + 原价划线 + 已售
+  Widget _buildPddCard(dynamic item) {
+    final num price = (item['price'] as num?) ?? 0;
+    final num marketPrice = (item['marketPrice'] as num?) ?? 0;
+    final num couponMoney = (item['couponMoney'] as num?) ?? 0;
+    final String saleNum = '${item['saleNum'] ?? ''}';
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () => openPddGoodsDetail(item),
+      child: Container(
+        clipBehavior: Clip.antiAlias,
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(10.0),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Stack(
+              children: <Widget>[
+                ClipRRect(
+                  borderRadius: const BorderRadius.vertical(top: Radius.circular(10.0)),
+                  child: CachedNetworkImage(
+                    imageUrl: '${item['image'] ?? ''}',
+                    memCacheWidth: 540,
+                    width: double.infinity,
+                    fit: BoxFit.cover,
+                    placeholder: (BuildContext context, String url) => Container(
+                      height: 170.0,
+                      color: const Color(0xFFEEEEEE),
+                    ),
+                    errorWidget: (BuildContext context, String url, Object error) => Container(
+                      height: 170.0,
+                      color: const Color(0xFFEEEEEE),
+                      alignment: Alignment.center,
+                      child: const Icon(Icons.broken_image_outlined, color: Colors.grey, size: 30.0),
+                    ),
+                  ),
+                ),
+                if (couponMoney > 0)
+                  Positioned(
+                    left: 6.0,
+                    top: 6.0,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6.0, vertical: 2.0),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFF2C55),
+                        borderRadius: BorderRadius.circular(4.0),
+                      ),
+                      child: Text(
+                        '券¥${couponMoney.toStringAsFixed(2)}',
+                        style: const TextStyle(color: Colors.white, fontSize: 10.0, height: 1.2),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            Padding(
+              padding: const EdgeInsets.all(8.0),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text(
+                    '${item['title'] ?? ''}',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 13.0, height: 1.25, color: Color(0xFF222222)),
+                  ),
+                  const SizedBox(height: 6.0),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.baseline,
+                    textBaseline: TextBaseline.alphabetic,
+                    children: <Widget>[
+                      Flexible(
+                        child: Text.rich(
+                          TextSpan(
+                            style: const TextStyle(color: Color(0xFFFF2C55), fontSize: 12.0, fontWeight: FontWeight.w700, fontFamily: 'Arial'),
+                            children: <TextSpan>[
+                              const TextSpan(text: '¥'),
+                              TextSpan(text: price.toStringAsFixed(2), style: const TextStyle(fontSize: 18.0)),
+                            ],
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      if (marketPrice > price) ...<Widget>[
+                        const SizedBox(width: 4.0),
+                        Flexible(
+                          child: Text(
+                            '¥${marketPrice.toStringAsFixed(2)}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(color: Colors.grey, fontSize: 10.0, decoration: TextDecoration.lineThrough),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                  if (saleNum.isNotEmpty && saleNum != 'null')
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4.0),
+                      child: Text(
+                        '已售$saleNum件',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(color: Colors.grey, fontSize: 10.0),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   // 吸顶 tab 板块: 始终占 45 高
   // * 未吸顶时也不再隐藏(之前返回 0 高度,导致不滚动到顶就看不到分类、且要滚过商品才吸顶),
   //   现在在流里就显示,滚到顶部时吸顶固定,出现更早
-  Widget _buildStickyTabs(bool sticky) {
+  Widget _buildStickyTabs(bool sticky, int selectedIndex) {
     return SliverPersistentHeader(
       // tab 内容 / 列表布局变化时换 key 强制重建 header
       // * CustomStickyHeader.shouldRebuild 只比高度(吸顶/普通两个 header 都是 45), 恒为 false,
       //   不换 key 就会一直复用首次构建的旧 TabBar(旧 tabs / 旧的布局切换图标),点了没反应
       // * 分类接口返回后 DefaultTabController 的 length 变成新值, 而 TabBar 还是旧 tabs,
       //   于是断言 "Controller's length property (13) does not match the number of tabs (11)"
-      key: ValueKey<String>('${tabList.join('|')}#${isHorizontalList ? 'h' : 'g'}'),
+      key: ValueKey<String>('${tabList.join('|')}#${isHorizontalList ? 'h' : 'g'}#${AppConfig.to.isPinduoduo ? 'p$selectedIndex' : 'n'}'),
       pinned: true,
       delegate: CustomStickyHeader(
         child: PreferredSize(
@@ -1437,56 +1677,84 @@ void initState() {
               children: [
                 Expanded(
                   child: TabBar(
-                    // 点击分类 tab: 拉取该分类下的商品(/api/goodssku/page)
+                    // 点击分类 tab: 拉取该分类下的商品(PDD 模式走渠道接口)
                     onTap: _onTabTap,
-                    tabs: tabList.map((String v) => Tab(text: v)).toList(),
+                    tabs: AppConfig.to.isPinduoduo
+                        ? List<Widget>.generate(tabList.length, (int i) {
+                            final bool selected = i == selectedIndex;
+                            return Tab(
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 14.0, vertical: 5.0),
+                                decoration: BoxDecoration(
+                                  color: selected ? const Color(0xFFFFE9ED) : Colors.transparent,
+                                  borderRadius: BorderRadius.circular(16.0),
+                                ),
+                                child: Text(
+                                  tabList[i],
+                                  style: TextStyle(
+                                    fontSize: 14.0,
+                                    fontFamily: 'Microsoft YaHei',
+                                    color: selected ? const Color(0xFFFF2C55) : Colors.grey.shade700,
+                                    fontWeight: selected ? FontWeight.w700 : FontWeight.w400,
+                                  ),
+                                ),
+                              ),
+                            );
+                          })
+                        : tabList.map((String v) => Tab(text: v)).toList(),
                     isScrollable: true,
                     tabAlignment: TabAlignment.start,
                     overlayColor: WidgetStateProperty.all(Colors.transparent),
-                    unselectedLabelColor: Colors.black87,
+                    unselectedLabelColor: AppConfig.to.isPinduoduo ? Colors.grey.shade700 : Colors.black87,
                     labelColor: const Color(0xFFFF2C55),
                     indicatorColor: const Color(0xFFFF2C55),
-                    indicatorSize: TabBarIndicatorSize.tab,
+                    // PDD 模式用背景药丸表示选中, 不再画下划线; 普通模式保留原下划线
+                    indicator: AppConfig.to.isPinduoduo ? const BoxDecoration() : null,
+                    indicatorSize: AppConfig.to.isPinduoduo ? TabBarIndicatorSize.label : TabBarIndicatorSize.tab,
+                    indicatorWeight: AppConfig.to.isPinduoduo ? 3.0 : 2.0,
                     unselectedLabelStyle: const TextStyle(fontSize: 15.0, fontFamily: 'Microsoft YaHei'),
                     labelStyle: const TextStyle(fontSize: 15.0, fontFamily: 'Microsoft YaHei', fontWeight: FontWeight.w700),
                     dividerHeight: 0,
                     padding: const EdgeInsets.symmetric(horizontal: 10.0),
-                    labelPadding: const EdgeInsets.symmetric(horizontal: 10.0),
-                    indicatorPadding: const EdgeInsets.symmetric(horizontal: 15.0, vertical: 5.0),
+                    labelPadding: EdgeInsets.symmetric(horizontal: AppConfig.to.isPinduoduo ? 2.0 : 10.0),
+                    indicatorPadding: AppConfig.to.isPinduoduo
+                        ? const EdgeInsets.symmetric(horizontal: 10.0, vertical: 3.0)
+                        : const EdgeInsets.symmetric(horizontal: 15.0, vertical: 5.0),
                   ),
                 ),
-                // 切换商品列表布局(瀑布流 / 横向单列)
-                GestureDetector(
-                  onTap: () {
-                    setState(() {
-                      isHorizontalList = !isHorizontalList;
-                      // 布局变了: 作废吸顶 / 未吸顶两份 header 缓存
-                      // * 不清除的话 SliverLayoutBuilder 会复用缓存的旧子树,
-                      //   两处分类栏右边的切换图标都不会跟着变(列表样式已切换,图标还是旧的)
-                      _stickyTabsHeader = null;
-                      _normalTabsHeader = null;
-                    });
-                  },
-                  child: Container(
-                    width: 44.0,
-                    alignment: Alignment.center,
-                    child: isHorizontalList
-                        // 单列(一个)态: 显示 shu.png 竖排列表图标(点击切到双列)
-                        ? Image.asset(
-                            'assets/images/shu.png',
-                            width: 22.0,
-                            height: 22.0,
-                            fit: BoxFit.contain,
-                          )
-                        // 双列(二个)态: 显示 heng.png 图标
-                        : Image.asset(
-                            'assets/images/heng.png',
-                            width: 22.0,
-                            height: 22.0,
-                            fit: BoxFit.contain,
-                          ),
+                // 布局切换按钮(Pdd 模式固定双列, 不显示; 专区入口改为右侧悬浮胶囊)
+                if (!AppConfig.to.isPinduoduo)
+                  GestureDetector(
+                    onTap: () {
+                      setState(() {
+                        isHorizontalList = !isHorizontalList;
+                        // 布局变了: 作废吸顶 / 未吸顶两份 header 缓存
+                        // * 不清除的话 SliverLayoutBuilder 会复用缓存的旧子树,
+                        //   两处分类栏右边的切换图标都不会跟着变(列表样式已切换,图标还是旧的)
+                        _stickyTabsHeader = null;
+                        _normalTabsHeader = null;
+                      });
+                    },
+                    child: Container(
+                      width: 44.0,
+                      alignment: Alignment.center,
+                      child: isHorizontalList
+                          // 单列(一个)态: 显示 shu.png 竖排列表图标(点击切到双列)
+                          ? Image.asset(
+                              'assets/images/shu.png',
+                              width: 22.0,
+                              height: 22.0,
+                              fit: BoxFit.contain,
+                            )
+                          // 双列(二个)态: 显示 heng.png 图标
+                          : Image.asset(
+                              'assets/images/heng.png',
+                              width: 22.0,
+                              height: 22.0,
+                              fit: BoxFit.contain,
+                            ),
+                    ),
                   ),
-                ),
               ],
             ),
           ),
@@ -2201,6 +2469,14 @@ void initState() {
               child: _buildLiveAds(liveBottomInfo ?? const []),
             ),
 
+            // 乐惠自营专区板块(直播板块下方; 接口无数据时组件自身隐藏)
+            SliverToBoxAdapter(
+              child: SelfSupportSection(key: selfSupportKey),
+            ),
+
+            // 热门短剧板块(后台 is_short_movie == "1" 时显示; 叠加 SDK 就绪/有数据条件, 否则整体隐藏)
+            if (AppConfig.to.showHotDrama) const SliverToBoxAdapter(child: HotDramaSection()),
+
             // 限时秒杀板块(无场次/无商品时不展示)
             if (seckillGoods.isNotEmpty) SliverToBoxAdapter(
               child: Container(
@@ -2260,13 +2536,17 @@ void initState() {
                 final bool sticky = constraints.scrollOffset > 0;
                 // 记录吸顶偏移(该板块到达视口顶部的滚动偏移), 供切分类后回滚定位使用
                 tabStickyOffset = constraints.precedingScrollExtent;
+                // 视觉吸顶起点 = 该 sliver 的前置占位 - 顶部 AppBar(状态栏 + 94) 占位
+                tabPinnedStart = (tabStickyOffset - (MediaQuery.paddingOf(context).top + 94.0)).clamp(0.0, double.infinity);
                 // SliverLayoutBuilder 滚动中每帧都会回调: 同状态复用缓存的 header,
                 // 不再每帧重建 TabBar 子树(之前每帧都在重建,是滑动掉帧的来源之一)
                 // 分类接口未返回前 tabList 为空: 不渲染空的分类条(否则是一条 45 高的空白)
                 if (tabList.isEmpty) return const SliverToBoxAdapter(child: SizedBox.shrink());
+                // PDD 高亮药丸依赖当前选中下标; DefaultTabController 变化会触发本 builder 重建
+                final int selectedIndex = DefaultTabController.of(context).index;
                 return sticky
-                  ? (_stickyTabsHeader ??= _buildStickyTabs(true))
-                  : (_normalTabsHeader ??= _buildStickyTabs(false));
+                  ? (_stickyTabsHeader ??= _buildStickyTabs(true, selectedIndex))
+                  : (_normalTabsHeader ??= _buildStickyTabs(false, selectedIndex));
               },
             ),
 
@@ -2274,7 +2554,8 @@ void initState() {
             // * 顶部留 10: 与吸顶分类栏之间留出间距,首个商品不会紧贴/被压在分类栏下
             SliverPadding(
             padding: const EdgeInsets.fromLTRB(10, 10, 10, 10),
-              sliver: isHorizontalList
+              // PDD 模式固定双列瀑布流(券后价卡片), 不受用户布局切换影响
+              sliver: isHorizontalList && !AppConfig.to.isPinduoduo
                 ? SliverList.separated(
                     itemCount: firstLoad && dataList.isEmpty ? 4 : dataList.length,
                     itemBuilder: (BuildContext context, int index) => firstLoad && dataList.isEmpty
@@ -2299,13 +2580,15 @@ void initState() {
                     childCount: firstLoad && dataList.isEmpty ? 4 : dataList.length,
                     itemBuilder: (BuildContext context, int index) => firstLoad && dataList.isEmpty
                         ? const SkeletonGoodsCard()
-                        : CardItem(
-                            item: dataList[index],
-                            showPrice: _cfgGoodsShowPrice,
-                            showMarketPrice: _cfgGoodsShowMarketPrice,
-                            showStock: _cfgGoodsShowStock,
-                            showSaleNum: _cfgGoodsShowSaleNum,
-                          ),
+                        : AppConfig.to.isPinduoduo
+                            ? _buildPddCard(dataList[index])
+                            : CardItem(
+                                item: dataList[index],
+                                showPrice: _cfgGoodsShowPrice,
+                                showMarketPrice: _cfgGoodsShowMarketPrice,
+                                showStock: _cfgGoodsShowStock,
+                                showSaleNum: _cfgGoodsShowSaleNum,
+                              ),
                   ),
             ),
           SliverToBoxAdapter(
@@ -2355,6 +2638,32 @@ void initState() {
             bottom: 16.0,
             child: _buildAiServiceEntry(),
           ),
+        // PDD 模式: 右侧悬浮「拼多多专区」入口
+        // * 只在分类栏吸顶(滚过顶部板块)后显示, 回到顶部时隐藏
+        if (AppConfig.to.isPinduoduo)
+          Positioned(
+            right: 0.0,
+            bottom: 96.0,
+            child: ValueListenableBuilder<double>(
+              valueListenable: scrollOffset,
+              builder: (BuildContext context, double offset, Widget? child) {
+                final bool show = tabPinnedStart > 0 && offset >= tabPinnedStart;
+                return IgnorePointer(
+                  ignoring: !show,
+                  child: AnimatedSlide(
+                    offset: show ? Offset.zero : const Offset(1.0, 0.0),
+                    duration: const Duration(milliseconds: 220),
+                    curve: Curves.easeOutCubic,
+                    child: AnimatedOpacity(
+                      opacity: show ? 1.0 : 0.0,
+                      duration: const Duration(milliseconds: 220),
+                      child: _buildPddZoneEntry(),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
       ],
     ),
     // 返回顶部
@@ -2381,6 +2690,50 @@ Widget _buildAiServiceEntry() {
       // 资源缺失时退化成同尺寸空白,避免红屏/报错
       errorBuilder: (BuildContext context, Object error, StackTrace? stack) =>
           const SizedBox(width: 56.0, height: 56.0),
+    ),
+  );
+}
+
+/// 首页右侧悬浮「拼多多专区」入口
+/// * 仅 is_pinduoduo == 1 时显示, 贴右边缘的胶囊, 不占列表高度、不随滚动
+Widget _buildPddZoneEntry() {
+  return GestureDetector(
+    behavior: HitTestBehavior.opaque,
+    onTap: () => Get.toNamed('/pdd/zone'),
+    child: Container(
+      padding: const EdgeInsets.fromLTRB(7.0, 7.0, 11.0, 7.0),
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: <Color>[Color(0xFFFF2C55), Color(0xFFFF5A36)],
+        ),
+        borderRadius: BorderRadius.horizontal(left: Radius.circular(24.0)),
+        boxShadow: <BoxShadow>[
+          BoxShadow(color: Color(0x4DFF2C55), blurRadius: 14.0, offset: Offset(0.0, 4.0)),
+        ],
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          // 白底「拼」字徽章: 一眼能认出是拼多多
+          Container(
+            width: 28.0,
+            height: 28.0,
+            alignment: Alignment.center,
+            decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle),
+            child: const Text(
+              '拼',
+              style: TextStyle(fontSize: 15.0, height: 1.0, fontWeight: FontWeight.w900, color: Color(0xFFFF2C55)),
+            ),
+          ),
+          const SizedBox(width: 7.0),
+          const Text(
+            '拼多多专区',
+            style: TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w700, height: 1.2),
+          ),
+        ],
+      ),
     ),
   );
 }
@@ -2429,6 +2782,28 @@ Widget _buildPageLoading() {
 }
 }
 
+// 拼多多商品: 走独立详情页 /pdd/goods, 与自营 /goods 完全隔离
+// * goods_sign 保持字符串; preview 用列表已有数据做首帧兜底, 避免详情页白屏
+void openPddGoodsDetail(dynamic item) {
+  final String goodsSign = '${item['goodsSign'] ?? ''}';
+  if (goodsSign.isEmpty) {
+    Get.snackbar('提示', '商品信息异常', snackPosition: SnackPosition.BOTTOM);
+    return;
+  }
+  Get.toNamed('/pdd/goods', arguments: <String, dynamic>{
+    'goodsSign': goodsSign,
+    'searchId': '${item['searchId'] ?? ''}',
+    'preview': <String, dynamic>{
+      'image': '${item['image'] ?? ''}',
+      'title': '${item['title'] ?? ''}',
+      'price': item['price'] ?? 0,
+      'marketPrice': item['marketPrice'] ?? 0,
+      'couponMoney': item['couponMoney'] ?? 0,
+      'saleNum': '${item['saleNum'] ?? ''}',
+    },
+  });
+}
+
 // 卡片组件
 class CardItem extends StatelessWidget {
 final dynamic item;
@@ -2463,6 +2838,11 @@ Widget build(BuildContext context) {
     child: horizontal ? _buildHorizontal() : _buildVertical(),
     ),
     onTap: () {
+      // 拼多多商品走独立详情页, 与自营 /goods 隔离
+      if (item['pdd'] == true) {
+        openPddGoodsDetail(item);
+        return;
+      }
       // 携带商品id跳转详情(接口按 query 传 goods_id)
       Get.toNamed('/goods', arguments: {'goodsId': item['id']});
     },

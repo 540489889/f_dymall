@@ -11,6 +11,7 @@ import com.zhecent.pangrowth_content.managers.ContentSdkManager
 import com.zhecent.pangrowth_content.utils.ContentEventHelper
 import com.zhecent.pangrowth_content.utils.ContentLogger
 import com.zhecent.pangrowth_content.utils.ContentValidationHelper
+import com.zhecent.pangrowth_content.utils.DramaAspectFixer
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.platform.PlatformView
@@ -56,6 +57,15 @@ internal class DramaPlayerPlatformView(
 
     init {
         activeViews[viewId] = WeakReference(this)
+        // 横版视频比例矫正(播放页): 挂到容器 attach 后生效, 幂等
+        container.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) {
+                container.removeOnAttachStateChangeListener(this)
+                DramaAspectFixer.attach(container)
+            }
+
+            override fun onViewDetachedFromWindow(v: View) {}
+        })
         mainHandler.post { initializePlayer() }
     }
 
@@ -72,6 +82,7 @@ internal class DramaPlayerPlatformView(
             eventHelper.sendEvent("drama_player_destroyed", contentId = id, extra = payload)
         }
 
+        DramaAspectFixer.detach(container)
         destroyPlayer()
         activeViews.remove(viewId)
     }

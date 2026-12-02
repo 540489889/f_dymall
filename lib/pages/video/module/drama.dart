@@ -4,6 +4,7 @@ import 'package:flutter_staggered_grid_view/flutter_staggered_grid_view.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import '../../../components/loading.dart';
 import '../../../components/backtop.dart';
+import '../../../controller/video_store.dart';
 import '../../../utils/content.dart';
 
 class DramaModule extends StatefulWidget {
@@ -167,8 +168,11 @@ class _DramaModuleState extends State<DramaModule> {
       // 不能用 Flutter Padding 裁小原生视图(控件不会跟着上移)，改走 SDK 的
       // iOS 专属 out_bottomOffset，让 SDK 自己把滑滑流底部控件抬到 TabBar 上方。
       // 额外 +24pt: 底部剧集Banner/下一集按钮仍有少量被 TabBar 上沿压住。
-      final int bottomTabBarH =
-          (kBottomNavigationBarHeight + MediaQuery.of(context).viewPadding.bottom + 24).round();
+      // 全屏短剧模式(热门短剧「更多」进入)没有 TabBar, 只需避开手势条区。
+      final bool tabBarHidden = VideoStore.to.videoHideTabBar.value;
+      final int bottomTabBarH = tabBarHidden
+          ? (MediaQuery.of(context).viewPadding.bottom + 24).round()
+          : (kBottomNavigationBarHeight + MediaQuery.of(context).viewPadding.bottom + 24).round();
       // iOS: edgeToEdge 沉浸, 视频铺满状态栏后, setTopOffset 让 Tab 避开图标。
       // Android: 状态栏正常占位, 插件 setTopOffset 管不到滑滑流 Tab, 故用 Flutter
       // 顶部 Padding(黑条) 把整个原生视图下移到状态栏下方, Tab 才不会被图标盖住。

@@ -1,6 +1,7 @@
 /// APP 全局配置(启动时拉取 /api/config/init,全 App 共享)
 library;
 
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:get/get.dart';
 import '../api/config.dart';
 import '../utils/app_splash.dart';
@@ -26,10 +27,22 @@ class AppConfig extends GetxController {
     return name.isNotEmpty ? name : fallback;
   }
 
+  /// 首页「热门短剧」板块显示开关
+  /// * /api/config/init 的 is_short_movie == "1" 时显示, 其他(缺失/0/空)不显示
+  bool get showHotDrama => '${data.value['is_short_movie'] ?? ''}'.trim() == '1';
+
+  /// 首页商品数据源开关
+  /// * /api/config/init 的 is_pinduoduo == "1" 时, 分类 tab 与商品列表走拼多多接口
+  ///   (/pdd/api/goods/recommendType + /pdd/api/goods/recommend),
+  ///   不再调用 /api/goodscategory/tree 与 /api/index/goodsList
+  bool get isPinduoduo => '${data.value['is_pinduoduo'] ?? ''}'.trim() == '1';
+
   /// 拉取失败后的最大重试次数
   static const int maxRetry = 3;
 
   bool _fetching = false;
+  // 首启拉取中的 Future: reload()/首页可先等它结束, 避免第一轮还没拿到 is_pinduoduo 就走了默认数据源
+  Future<void>? _fetchFuture;
   int _retries = 0;
 
   @override
@@ -47,9 +60,38 @@ class AppConfig extends GetxController {
     await fetch();
   }
 
-  /// 拉取 /api/config/init 并写入 data
-  Future<void> fetch() async {
+  /// 强制重新拉取(下拉刷新用): 无论本地是否已有配置都发一次请求
+  /// * 成功后整体替换 data(全局开关如 is_short_movie 即时生效)
+  /// * 失败静默保留旧配置, 不影响刷新流程
+  Future<void> reload() async {
+    // 首启 fetch 还没回来: 等它结束, 否则首页会误判 is_pinduoduo=0 去请求旧接口
+    if (_fetchFuture != null) {
+      await _fetchFuture;
+      if (data.value.isNotEmpty) return;
+    }
     if (_fetching) return;
+    try {
+      final Map<String, dynamic> res = await ConfigApi.init();
+      if (res.isNotEmpty) {
+        data.value = res;
+        _retries = 0;
+      }
+    } catch (e) {
+      // 拉取失败保留旧配置(AppConfig 主流程在启动时已做重试兜底)
+      debugPrint('[AppConfig] 下拉刷新拉取配置失败: $e');
+    }
+  }
+
+  /// 拉取 /api/config/init 并写入 data(并发调用复用同一个 Future)
+  Future<void> fetch() {
+    final Future<void>? pending = _fetchFuture;
+    if (pending != null) return pending;
+    final Future<void> task = _doFetch();
+    _fetchFuture = task;
+    return task.whenComplete(() => _fetchFuture = null);
+  }
+
+  Future<void> _doFetch() async {
     _fetching = true;
     try {
       final Map<String, dynamic> res = await ConfigApi.init();

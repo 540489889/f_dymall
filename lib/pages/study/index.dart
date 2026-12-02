@@ -198,16 +198,28 @@ class _StudyIndexPageState extends State<StudyIndexPage> {
     return Scaffold(
       backgroundColor: const Color(0xFFF5F5F5),
       appBar: AppBar(
-        backgroundColor: Colors.white,
-        surfaceTintColor: Colors.white,
+        // 顶部背景图(与赚钱页头图同款素材)
+        backgroundColor: Colors.transparent,
+        surfaceTintColor: Colors.transparent,
         foregroundColor: const Color(0xFF222222),
         elevation: 0,
         centerTitle: true,
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back_ios_rounded, size: 18, color: Color(0xFF222222)),
-          onPressed: () => Get.back(),
+        flexibleSpace: Container(
+          decoration: const BoxDecoration(
+            image: DecorationImage(
+              image: AssetImage('assets/images/make/qianyin_header_bg.png'),
+              fit: BoxFit.cover,
+            ),
+          ),
         ),
-        title: const Text('学习中心',
+        // 作为 tabbar 内嵌页(无路由可退)时隐藏返回按钮; 路由跳转进入时保留
+        leading: Navigator.of(context).canPop()
+            ? IconButton(
+                icon: const Icon(Icons.arrow_back_ios_rounded, size: 18, color: Color(0xFF222222)),
+                onPressed: () => Get.back(),
+              )
+            : null,
+        title: const Text('乐惠课堂',
             style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600, color: Color(0xFF222222))),
       ),
       body: Column(

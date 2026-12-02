@@ -8,6 +8,7 @@ library;
 import 'dart:async';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import 'package:shirne_dialog/shirne_dialog.dart';
 import '../../api/auth.dart';
@@ -556,7 +557,9 @@ class _RegisterState extends State<Register> {
           child: TextField(
             controller: dynacodeController,
             focusNode: dynacodeFocus,
-            keyboardType: TextInputType.number,
+            // 纯数字电话键盘: 避开 iOS 全键盘自带的"扫描文字"相机键(见 bind_mobile 同处注释)
+            keyboardType: TextInputType.phone,
+            inputFormatters: <TextInputFormatter>[FilteringTextInputFormatter.digitsOnly],
             style: const TextStyle(fontSize: 14.0),
             decoration: InputDecoration(
               hintText: '请输入动态码',

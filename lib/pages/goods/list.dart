@@ -190,6 +190,25 @@ class _GoodsListPageState extends State<GoodsListPage> {
     loadList(refresh: true);
   }
 
+  /// 下拉刷新: 回到第 1 页并重新查询
+  Future<void> onRefresh() async {
+    if (loading) return;
+    page = 1;
+    pageCount = 1;
+    await loadList(refresh: true);
+  }
+
+  /// 商品数 / 当前分类提示(替代原来的标题栏, 信息更轻)
+  Widget _buildCountBar() {
+    if (firstLoad || goodsList.isEmpty) return const SizedBox.shrink();
+    final String label = categoryId > 0 ? '$pageTitle · 共 $count 件' : '共 $count 件商品';
+    return Container(
+      padding: const EdgeInsets.fromLTRB(12.0, 6.0, 12.0, 0.0),
+      alignment: Alignment.centerLeft,
+      child: Text(label, style: const TextStyle(fontSize: 11.0, color: Color(0xFF999999))),
+    );
+  }
+
   /// 切换排序: 综合 / 销量 / 价格(点价格切换 asc <-> desc)
   void onSelectOrder(String value) {
     String nextSort = 'desc';
@@ -272,120 +291,107 @@ class _GoodsListPageState extends State<GoodsListPage> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      key: scaffoldKey,
-      backgroundColor: const Color(0xFFF5F5F5),
-      appBar: AppBar(
-        backgroundColor: Colors.white,
-        surfaceTintColor: Colors.white,
-        foregroundColor: Colors.black87,
-        elevation: 0,
-        // AppBar 只放居中标题,搜索框放到页面内容顶部(与标题分开)
-        centerTitle: true,
-        titleSpacing: 0,
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back_ios_rounded, size: 18.0, color: Color(0xFF222222)),
-          onPressed: () => Get.back(),
-        ),
-        actions: const <Widget>[SizedBox(width: 48.0)],
-        title: Text(
-          pageTitle,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: const TextStyle(
-            fontSize: 17.0,
-            fontWeight: FontWeight.w600,
-            color: Color(0xFF222222),
-          ),
-        ),
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      // 白色顶栏: 状态栏透明 + 深色图标
+      value: const SystemUiOverlayStyle(
+        statusBarColor: Colors.transparent,
+        statusBarIconBrightness: Brightness.dark,
+        statusBarBrightness: Brightness.light,
       ),
-      endDrawer: _buildScreenDrawer(),
-      body: Stack(
-        children: <Widget>[
-          Positioned.fill(
-            child: Column(
-              children: <Widget>[
-                _buildSearchBar(),
-                _buildSortBar(),
-                Expanded(child: _buildList()),
-              ],
+      child: Scaffold(
+        key: scaffoldKey,
+        backgroundColor: const Color(0xFFF5F5F5),
+        endDrawer: _buildScreenDrawer(),
+        body: Stack(
+          children: <Widget>[
+            Positioned.fill(
+              child: Column(
+                children: <Widget>[
+                  _buildHeader(),
+                  _buildSortBar(),
+                  _buildCountBar(),
+                  Expanded(child: _buildList()),
+                ],
+              ),
             ),
-          ),
-          // 浏览商品任务倒计时(仅从赚钱页任务入口进来时显示)
-          const Positioned(
-            left: 0.0,
-            right: 0.0,
-            bottom: 16.0,
-            child: Center(child: TaskCountdownBanner()),
-          ),
-        ],
+            // 浏览商品任务倒计时(仅从赚钱页任务入口进来时显示)
+            const Positioned(
+              left: 0.0,
+              right: 0.0,
+              bottom: 16.0,
+              child: Center(child: TaskCountdownBanner()),
+            ),
+          ],
+        ),
       ),
     );
   }
 
-  /// 搜索栏(页面内容顶部,与标题栏分开)
-  Widget _buildSearchBar() {
+  /// 顶部紧凑头: 返回 + 搜索框 + 列表样式切换(不显示页面标题)
+  Widget _buildHeader() {
+    final double statusBar = MediaQuery.paddingOf(context).top;
     return Container(
       color: Colors.white,
-      padding: const EdgeInsets.fromLTRB(12.0, 2.0, 12.0, 10.0),
+      padding: EdgeInsets.fromLTRB(10.0, statusBar + 6.0, 10.0, 8.0),
       child: Row(
         children: <Widget>[
-          Expanded(child: _buildInput()),
-          // 列表样式切换图标(放在搜索框外右侧)
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () => Get.back(),
+            child: const SizedBox(
+              width: 34.0,
+              height: 34.0,
+              child: Icon(Icons.arrow_back_ios_new_rounded, size: 17.0, color: Color(0xFF222222)),
+            ),
+          ),
+          const SizedBox(width: 4.0),
+          Expanded(
+            child: Container(
+              height: 36.0,
+              padding: const EdgeInsets.symmetric(horizontal: 12.0),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF5F5F5),
+                borderRadius: BorderRadius.circular(18.0),
+              ),
+              child: Row(
+                children: <Widget>[
+                  const Icon(Icons.search, color: Color(0xFF999999), size: 18.0),
+                  const SizedBox(width: 6.0),
+                  Expanded(
+                    child: TextField(
+                      controller: inputController,
+                      textInputAction: TextInputAction.search,
+                      onSubmitted: (String value) => onSearch(),
+                      decoration: const InputDecoration(
+                        isDense: true,
+                        hintText: '请输入您要搜索的商品',
+                        hintStyle: TextStyle(color: Color(0xFFBBBBBB), fontSize: 13.0),
+                        contentPadding: EdgeInsets.zero,
+                        border: InputBorder.none,
+                      ),
+                      style: const TextStyle(fontSize: 13.0),
+                      cursorColor: const Color(0xFFFF2C55),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(width: 8.0),
           GestureDetector(
             behavior: HitTestBehavior.opaque,
             onTap: () => setState(() => isDoubleColumn = !isDoubleColumn),
-            child: Padding(
-              padding: const EdgeInsets.only(left: 10.0),
-              child: Image.asset(
-                isDoubleColumn
-                    ? 'assets/images/h' + 'eng' + '.png'
-                    : 'assets/images/shu.png',
-                width: 22.0,
-                height: 22.0,
-                fit: BoxFit.contain,
+            child: SizedBox(
+              width: 34.0,
+              height: 34.0,
+              child: Center(
+                child: Image.asset(
+                  isDoubleColumn ? 'assets/images/heng.png' : 'assets/images/shu.png',
+                  width: 22.0,
+                  height: 22.0,
+                  fit: BoxFit.contain,
+                ),
               ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  /// 搜索框(带当前关键词,右侧搜索图标 + 列表样式切换)
-  Widget _buildInput() {
-    return Container(
-      height: 34.0,
-      padding: const EdgeInsets.only(left: 12.0, right: 6.0),
-      decoration: BoxDecoration(
-        color: const Color(0xFFF5F5F5),
-        borderRadius: BorderRadius.circular(17.0),
-      ),
-      child: Row(
-        children: <Widget>[
-          Expanded(
-            child: TextField(
-              controller: inputController,
-              textInputAction: TextInputAction.search,
-              onSubmitted: (String value) => onSearch(),
-              decoration: const InputDecoration(
-                isDense: true,
-                hintText: '请输入您要搜索的商品',
-                hintStyle: TextStyle(color: Color(0xFFBBBBBB), fontSize: 14.0),
-                contentPadding: EdgeInsets.zero,
-                border: InputBorder.none,
-              ),
-              style: const TextStyle(fontSize: 14.0),
-              cursorColor: const Color(0xFFFF2C55),
-            ),
-          ),
-          // 搜索图标
-          GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: onSearch,
-            child: const Padding(
-              padding: EdgeInsets.symmetric(horizontal: 6.0),
-              child: Icon(Icons.search, color: Color(0xFF999999), size: 20.0),
             ),
           ),
         ],
@@ -488,19 +494,35 @@ class _GoodsListPageState extends State<GoodsListPage> {
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: onTap,
-        child: Row(
+        child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: <Widget>[
-            Text(
-              text,
-              style: TextStyle(
-                fontSize: 14.0,
-                color: active ? const Color(0xFFFF2C55) : const Color(0xFF666666),
-                fontWeight: active ? FontWeight.w600 : FontWeight.normal,
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: <Widget>[
+                Text(
+                  text,
+                  style: TextStyle(
+                    fontSize: 14.0,
+                    color: active ? const Color(0xFFFF2C55) : const Color(0xFF666666),
+                    fontWeight: active ? FontWeight.w600 : FontWeight.normal,
+                  ),
+                ),
+                if (suffix != null) const SizedBox(width: 3.0),
+                ?suffix,
+              ],
+            ),
+            const SizedBox(height: 3.0),
+            // 选中项下方短横线: 比单纯变色更清晰
+            AnimatedContainer(
+              duration: const Duration(milliseconds: 150),
+              width: active ? 16.0 : 0.0,
+              height: 2.0,
+              decoration: BoxDecoration(
+                color: const Color(0xFFFF2C55),
+                borderRadius: BorderRadius.circular(1.0),
               ),
             ),
-            if (suffix != null) const SizedBox(width: 3.0),
-            ?suffix,
           ],
         ),
       ),
@@ -727,32 +749,42 @@ class _GoodsListPageState extends State<GoodsListPage> {
 
   /// 双列瀑布流
   Widget _buildGrid() {
-    return MasonryGridView.count(
-      controller: scrollController,
-      padding: const EdgeInsets.all(10.0),
-      crossAxisCount: 2,
-      mainAxisSpacing: 10.0,
-      crossAxisSpacing: 10.0,
-      // 还有下一页时末尾补一个 loading
-      itemCount: goodsList.length + (hasMore ? 1 : 0),
-      itemBuilder: (BuildContext context, int index) {
-        if (index >= goodsList.length) return _buildLoadingMore();
-        return CardItem(item: goodsList[index]);
-      },
+    return RefreshIndicator(
+      color: const Color(0xFFFF2C55),
+      onRefresh: onRefresh,
+      child: MasonryGridView.count(
+        controller: scrollController,
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.all(10.0),
+        crossAxisCount: 2,
+        mainAxisSpacing: 10.0,
+        crossAxisSpacing: 10.0,
+        // 还有下一页时末尾补一个 loading
+        itemCount: goodsList.length + (hasMore ? 1 : 0),
+        itemBuilder: (BuildContext context, int index) {
+          if (index >= goodsList.length) return _buildLoadingMore();
+          return CardItem(item: goodsList[index]);
+        },
+      ),
     );
   }
 
   /// 单列大卡
   Widget _buildSingle() {
-    return ListView.separated(
-      controller: scrollController,
-      padding: const EdgeInsets.all(10.0),
-      itemCount: goodsList.length + (hasMore ? 1 : 0),
-      separatorBuilder: (BuildContext context, int index) => const SizedBox(height: 10.0),
-      itemBuilder: (BuildContext context, int index) {
-        if (index >= goodsList.length) return _buildLoadingMore();
-        return SizedBox(width: double.infinity, child: CardItem(item: goodsList[index], horizontal: true));
-      },
+    return RefreshIndicator(
+      color: const Color(0xFFFF2C55),
+      onRefresh: onRefresh,
+      child: ListView.separated(
+        controller: scrollController,
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.all(10.0),
+        itemCount: goodsList.length + (hasMore ? 1 : 0),
+        separatorBuilder: (BuildContext context, int index) => const SizedBox(height: 10.0),
+        itemBuilder: (BuildContext context, int index) {
+          if (index >= goodsList.length) return _buildLoadingMore();
+          return SizedBox(width: double.infinity, child: CardItem(item: goodsList[index], horizontal: true));
+        },
+      ),
     );
   }
 

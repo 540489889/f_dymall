@@ -21,6 +21,9 @@ import '../pages/live/index.dart' show LivePage;
 import '../pages/earn/index.dart' show EarnPage;
 // 商品详细
 import '../pages/goods/detail.dart';
+// 拼多多商品详情 / 专区(独立路由, 与自营 /goods 隔离)
+import '../pages/pdd/detail.dart';
+import '../pages/pdd/zone.dart';
 import '../pages/goods/search.dart';
 import '../pages/goods/list.dart';
 // 购物车
@@ -94,6 +97,10 @@ import '../pages/point/order_confirm.dart';
 import '../pages/point/result.dart';
 import '../pages/point/order_list.dart';
 import '../pages/point/order_detail.dart';
+// 短剧播放页(首页热门短剧板块点卡片进入, 游客可见)
+import '../pages/video/drama_player_page.dart';
+// 未成年模式(青少年模式)介绍/开关页, 游客可见(审核路径: 我的-设置-未成年模式)
+import '../pages/setting/teen_mode.dart';
 
 // 路由地址集合
 final Map<String, Widget> routes = {
@@ -104,6 +111,10 @@ final Map<String, Widget> routes = {
  // 赚钱页(独立页面: 推送「任务中心」进入, 带右下角回到首页; 底部 tab 内嵌实例不走此路由)
  '/earn': const EarnPage(fromPush: true),
  '/goods': const Goods(),
+  // 拼多多商品详情(游客可见, 数据来自 /pdd/api/goods/detail, 不走自营 /goods)
+  '/pdd/goods': const PddGoodsDetailPage(),
+  // 拼多多专区(类目 + 搜索, 首页 PDD 模式分类栏右侧入口)
+  '/pdd/zone': const PddZonePage(),
   // 商品搜索 / 搜索结果分类列表(游客可见,不进 authRoutes)
   '/search': const SearchPage(),
   '/goods/list': const GoodsListPage(),
@@ -238,6 +249,10 @@ GetPage(name: '/goods/evaluate', page: () => const GoodsEvaluatePage()),
   // 看播集章(游客可见,不进 authRoutes)
   GetPage(name: '/stamp', page: () => const StampIndexPage()),
   GetPage(name: '/stamp/detail', page: () => const StampDetailPage()),
+  // 短剧播放页(游客可见,不进 authRoutes)
+  GetPage(name: '/drama/player', page: () => const DramaPlayerPage()),
+  // 未成年模式(青少年模式)介绍/开关页(游客可见, 审核需未登录可直达)
+  GetPage(name: '/teen_mode', page: () => const TeenModePage()),
   ...routeList,
 ];
 

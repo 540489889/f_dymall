@@ -6,6 +6,7 @@ import 'package:get_storage/get_storage.dart';
 import '../api/coupon.dart';
 import '../api/member.dart';
 import '../config/index.dart';
+import '../utils/teen_mode.dart';
 
 class AuthStore extends GetxController {
 static AuthStore get to => Get.find();
@@ -136,8 +137,11 @@ Future<void> loadMemberInfo() async {
         logout();
         return;
       }
-      memberInfo.value = Map<String, dynamic>.from(res);
+      final Map<String, dynamic> info = Map<String, dynamic>.from(res);
+      memberInfo.value = info;
       storeId.value = int.tryParse('${res['store_id'] ?? ''}') ?? 0;
+      // 未成年模式: 以服务端 is_teenager 校准本地开关缓存
+      TeenMode.to.syncFromMember(info);
       update();
       await loadCouponNum();
     }

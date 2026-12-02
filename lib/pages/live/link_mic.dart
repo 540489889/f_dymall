@@ -626,8 +626,9 @@ class _LinkMicPageState extends State<LinkMicPage> with SingleTickerProviderStat
                       onSubmitted: (_) => apply(),
                       cursorColor: kLinkPrimary,
                       style: const TextStyle(fontSize: 15.0, color: kLinkText),
-                      // 连麦码是纯数字: 弹数字键盘, 并用 formatter 过滤掉非数字(含粘贴进来的字母/符号)
-                      keyboardType: TextInputType.number,
+                      // 连麦码是纯数字: 弹纯数字键盘(电话键盘, iOS 上不带"扫描文字"相机键),
+                      // 并用 formatter 过滤掉非数字(含粘贴进来的字母/符号)
+                      keyboardType: TextInputType.phone,
                       inputFormatters: <TextInputFormatter>[FilteringTextInputFormatter.digitsOnly],
                       decoration: InputDecoration(
                         hintText: '请输入连麦码',

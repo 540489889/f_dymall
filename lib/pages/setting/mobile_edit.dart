@@ -429,7 +429,9 @@ class _MobileEditPageState extends State<MobileEditPage> {
             controller: dynCtl,
             focusNode: dynFocus,
             enabled: !submitting,
-            keyboardType: TextInputType.number,
+            // 纯数字电话键盘: 避开 iOS 全键盘自带的"扫描文字"相机键(见 bind_mobile 同处注释)
+            keyboardType: TextInputType.phone,
+            inputFormatters: <TextInputFormatter>[FilteringTextInputFormatter.digitsOnly],
             style: const TextStyle(fontSize: 15.0, color: Colors.black87),
             decoration: InputDecoration(
               hintText: '请输入动态码',

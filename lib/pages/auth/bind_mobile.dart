@@ -452,7 +452,10 @@ class _BindMobilePageState extends State<BindMobilePage> {
           child: TextField(
             controller: dynacodeController,
             focusNode: dynacodeFocus,
-            keyboardType: TextInputType.number,
+            // 纯数字电话键盘: iOS 上 TextInputType.number 映射为 numbersAndPunctuation 全键盘,
+            // 键盘左下角会带系统"扫描文字"(Scan Text)相机键; phonePad 无该键, 也无联想条
+            keyboardType: TextInputType.phone,
+            inputFormatters: <TextInputFormatter>[FilteringTextInputFormatter.digitsOnly],
             style: const TextStyle(fontSize: 14.5),
             decoration: InputDecoration(
               hintText: '请输入验证码',

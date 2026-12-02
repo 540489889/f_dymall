@@ -11,6 +11,8 @@ RxInt bottomNavigationIndex = 0.obs;
 RxInt videoTabIndex = 7.obs;
 // 当前播放视频索引
 RxInt videoPlayIndex = 0.obs;
+// 视频tab是否隐藏底部导航栏(首页热门短剧「更多」进入的全屏短剧模式)
+RxBool videoHideTabBar = false.obs;
 void updateBottomNavigationIndex(int index) {
   bottomNavigationIndex.value = index;
   update();

@@ -17,6 +17,7 @@ import com.bytedance.sdk.djx.params.DJXWidgetDrawParams
 import com.zhecent.pangrowth_content.common.ContentConstants
 import com.zhecent.pangrowth_content.utils.ContentEventHelper
 import com.zhecent.pangrowth_content.utils.ContentLogger
+import com.zhecent.pangrowth_content.utils.DramaAspectFixer
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.platform.PlatformView
@@ -77,6 +78,8 @@ internal class DramaSwipeFlowPlatformView(
             override fun onViewAttachedToWindow(v: View) {
                 Log.d("DramaSwipeFlow", "✅ Container已attached到window, 开始初始化Widget")
                 container.removeOnAttachStateChangeListener(this)
+                // 横版视频比例矫正(滑滑流): 每次布局检查一次, 幂等
+                DramaAspectFixer.attach(container)
                 // 延迟一帧,确保完全attached
                 container.post {
                     initializeWidget()
@@ -106,6 +109,7 @@ internal class DramaSwipeFlowPlatformView(
         }
 
         // 然后销毁
+        DramaAspectFixer.detach(container)
         widget?.destroy()
         widget = null
         activeViews.remove(swipeFlowId)

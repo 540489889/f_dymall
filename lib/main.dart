@@ -27,6 +27,7 @@ import 'components/splash_cover.dart';
 import 'utils/app_splash.dart';
 import 'utils/privacy_agreement.dart';
 import 'utils/shortcut.dart';
+import 'utils/teen_mode.dart';
 
 void main() async {
   // 必须先初始化绑定, 才能使用插件/存储
@@ -53,6 +54,8 @@ void main() async {
     await GetStorage.init();
     // 读取首次启动隐私协议同意状态(必须在 runApp 前完成,决定初始路由)
     await PrivacyAgreement.init();
+    // 未成年模式: 恢复持久化开关状态(开启后直播/短剧/聊天/充值等拦截点读 TeenMode.to)
+    TeenMode.to.init();
   } catch (e) {
     debugPrint('[main] 存储初始化异常: $e');
   }

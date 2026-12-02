@@ -15,6 +15,7 @@ import '../../behavior/custom_scroll_behavior.dart';
 import '../../components/loading.dart';
 import '../../components/dialog_confirm.dart';
 import '../../components/live_float_window.dart';
+import '../../controller/auth_store.dart';
 import '../../styles/index.dart';
 
 /// 购物车条目
@@ -129,6 +130,8 @@ class _CartPageState extends State<CartPage> {
   bool loading = true;
   // 错误信息(非空表示加载失败)
   String errorMsg = '';
+  // 未登录(显示引导登录视图, 而不是走报错重试)
+  bool notLogin = false;
   // 购物车列表
   List<CartItem> items = <CartItem>[];
   // 失效商品(下架/无库存/低于最小购买数)
@@ -175,9 +178,21 @@ class _CartPageState extends State<CartPage> {
 
   /// 加载购物车列表
   Future<void> loadCart() async {
+    // 未登录: 不请求购物车接口(必然报错), 显示引导登录视图
+    if (!AuthStore.to.isLogin) {
+      setState(() {
+        loading = false;
+        notLogin = true;
+        errorMsg = '';
+        items = <CartItem>[];
+        invalidItems = <CartItem>[];
+      });
+      return;
+    }
     setState(() {
       loading = true;
       errorMsg = '';
+      notLogin = false;
     });
     try {
       final List<Map<String, dynamic>> list = await CartApi.lists();
@@ -582,11 +597,15 @@ class _CartPageState extends State<CartPage> {
       backgroundColor: Colors.grey[50],
       appBar: AppBar(
         forceMaterialTransparency: true,
-        titleSpacing: 1.0,
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back_ios_rounded, size: 20.0),
-          onPressed: () => Get.back(),
-        ),
+        // titleSpacing 跟随返回键: 有键时贴紧凑(1.0), 无键(tab 内嵌)时给标题正常左间距
+        titleSpacing: Navigator.of(context).canPop() ? 1.0 : 16.0,
+        // tabbar 内嵌页无路由可退时隐藏返回按钮, 路由进入时保留
+        leading: Navigator.of(context).canPop()
+            ? IconButton(
+                icon: const Icon(Icons.arrow_back_ios_rounded, size: 20.0),
+                onPressed: () => Get.back(),
+              )
+            : null,
         title: Text(
           items.isEmpty ? '购物车' : '购物车(${items.length})',
           style: const TextStyle(fontSize: 18.0),
@@ -608,6 +627,7 @@ class _CartPageState extends State<CartPage> {
     if (loading) {
       return const Center(child: Loading(title: '加载中...'));
     }
+    if (notLogin) return _buildNotLogin();
     if (errorMsg.isNotEmpty) {
       return Center(
         child: Column(
@@ -758,6 +778,36 @@ class _CartPageState extends State<CartPage> {
       MyDialog.toast(CartApi.errorMsg(e, '清空失败'));
       loadCart();
     }
+  }
+
+  /// 未登录引导(登录回来自动加载购物车)
+  Widget _buildNotLogin() {
+    return Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          Image.asset('assets/images/common-empty.png', width: 140.0, height: 140.0),
+          const SizedBox(height: 12.0),
+          const Text('登录后查看购物车', style: TextStyle(color: Colors.grey, fontSize: 14.0)),
+          const SizedBox(height: 16.0),
+          GestureDetector(
+            onTap: () async {
+              await Get.toNamed('/login');
+              // 登录成功回来再拉购物车
+              if (AuthStore.to.isLogin) loadCart();
+            },
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 22.0, vertical: 8.0),
+              decoration: BoxDecoration(
+                color: primary,
+                borderRadius: BorderRadius.circular(20.0),
+              ),
+              child: const Text('去登录', style: TextStyle(color: Colors.white, fontSize: 14.0)),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   /// 空购物车

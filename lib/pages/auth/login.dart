@@ -909,7 +909,9 @@ class _LoginState extends State<Login> {
           child: TextField(
             controller: dynacodeController,
             focusNode: dynacodeFocus,
-            keyboardType: TextInputType.number,
+            // 纯数字电话键盘: 避开 iOS 全键盘自带的"扫描文字"相机键(见 bind_mobile 同处注释)
+            keyboardType: TextInputType.phone,
+            inputFormatters: <TextInputFormatter>[FilteringTextInputFormatter.digitsOnly],
             style: const TextStyle(fontSize: 14.5),
             decoration: InputDecoration(
               hintText: '请输入验证码',

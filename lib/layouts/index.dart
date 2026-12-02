@@ -18,6 +18,10 @@ import '../pages/video/index.dart';
 import '../pages/live/index.dart';
 import '../pages/earn/index.dart';
 import '../pages/my/index.dart';
+// 学习课程页(teenager 套件的「学习」tab 内嵌页)
+import '../pages/study/index.dart';
+// 购物车页(teenager/ios 套件的「购物车」tab 内嵌页)
+import '../pages/cart/index.dart';
 
 class Layout extends StatefulWidget {
   const Layout({super.key});
@@ -109,12 +113,20 @@ class _LayoutState extends State<Layout> {
         // 与其它 tab 一致保活: 否则每次切回「我的」都会重建,
         // 门店支付等板块要重新请求一次配置才会出现(看起来就是闪一下)
         return const KeepAliveWrapper(child: MyPage());
+      case 'study':
+        // 学习课程 tab(teenager 套件): 保活, 页面内部自行刷新
+        return const KeepAliveWrapper(child: StudyIndexPage());
+      case 'cart':
+        // 购物车 tab(teenager/ios 套件): 不保活, 每次切入重建以拿到最新购物车数据
+        return const CartPage();
       default:
         return const KeepAliveWrapper(child: IndexPage());
     }
   }
 
   /// 底部自定义导航配置(来自 /api/config/init 的 diy_bottom_nav),未加载/异常时返回 null
+  /// * 注: 接口另有 diy_bottom_nav_list(android/ios/teenager 差异化套件), 按需求暂不启用,
+  ///   App 继续统一使用顶层 diy_bottom_nav
   Map<String, dynamic>? get _diy {
     final dynamic raw = AppConfig.to.get('diy_bottom_nav');
     if (raw is Map<String, dynamic>) return raw;
@@ -130,6 +142,29 @@ class _LayoutState extends State<Layout> {
 
   bool get _useDiy => _diyList.isNotEmpty;
 
+  /// 取某条 diy 项的页面类型
+  /// * 优先 link.type(顶层旧结构与 android 套件都有)
+  /// * diy_bottom_nav_list 的 ios/teenager 套件 link 里没有 type, 只有 name,
+  ///   按后台链接名映射: INDEX→home / VIDEO→video / LIVE_LIST→live / EARN→earn / MEMBER_CENTER→mine
+  /// * 映射不到(如商品分类/购物车/学习等暂无内嵌页面的项)返回空串 -> 回退首页
+  String _navTypeOf(Map<String, dynamic> item) {
+    final Map<String, dynamic> link =
+        item['link'] is Map ? item['link'] as Map<String, dynamic> : <String, dynamic>{};
+    final String type = '${link['type'] ?? ''}';
+    if (type.isNotEmpty) return type;
+    const Map<String, String> byName = <String, String>{
+      'INDEX': 'home',
+      'VIDEO': 'video',
+      'LIVE_LIST': 'live',
+      'EARN': 'earn',
+      'MEMBER_CENTER': 'mine',
+      // teenager/ios 套件的差异化 tab(接口实锤的 link.name):
+      'STUDY': 'study', // 学习课程 -> /study 内嵌页
+      'SHOPPING_TROLLEY': 'cart', // 购物车 -> /cart 内嵌页
+    };
+    return byName['${link['name'] ?? ''}'] ?? '';
+  }
+
   /// 根据当前配置构建页面列表(顺序与 tab 列表一致)
   List<Widget> get _pages {
     if (!_useDiy) {
@@ -143,10 +178,7 @@ class _LayoutState extends State<Layout> {
     }
     return _diyList.map<Widget>((dynamic e) {
       final Map<String, dynamic> item = e as Map<String, dynamic>;
-      final Map<String, dynamic> link =
-          item['link'] is Map ? item['link'] as Map<String, dynamic> : <String, dynamic>{};
-      final String type = '${link['type'] ?? ''}';
-      return _pageForType(type);
+      return _pageForType(_navTypeOf(item));
     }).toList();
   }
 
@@ -236,16 +268,14 @@ class _LayoutState extends State<Layout> {
   }
 
   /// 每个 tab 对应的页面类型(与 _pages 顺序一致)
-  /// * 默认 5 个 tab 写死顺序; diy 配置时取每条 link.type
+  /// * 默认 5 个 tab 写死顺序; diy 配置时取每条 link.type(缺失按 link.name 映射)
   List<String> get _pageTypes {
     if (!_useDiy) {
       return const <String>['home', 'video', 'live', 'earn', 'mine'];
     }
     return _diyList.map<String>((dynamic e) {
       final Map<String, dynamic> item = e as Map<String, dynamic>;
-      final Map<String, dynamic> link =
-          item['link'] is Map ? item['link'] as Map<String, dynamic> : <String, dynamic>{};
-      return '${link['type'] ?? ''}';
+      return _navTypeOf(item);
     }).toList();
   }
 
@@ -275,6 +305,10 @@ class _LayoutState extends State<Layout> {
     });
     _syncHomeTabActive();
     videoStore.updateBottomNavigationIndex(index);
+    // 从「热门短剧-更多」的全屏短剧模式切走时, 恢复底部导航栏
+    if (!(index < _pageTypes.length && _pageTypes[index] == 'video')) {
+      videoStore.videoHideTabBar.value = false;
+    }
     // 状态栏: 短剧 tab 全屏隐藏 iOS 顶部电量/信号栏, 其它 tab 恢复默认边到边。
     // * 短剧页在 PageView 里被保活, 切走不会 dispose, 所以必须在这里按 tab 统一切换。
     _applyStatusBarForTab(index);
@@ -355,6 +389,19 @@ class _LayoutState extends State<Layout> {
     return Obx(() {
       final List<Widget> pages = _pages;
       final List<BottomNavigationBarItem> items = _navItems();
+      // 后台改配置(如 diy_bottom_nav tab 数量减少)时, pageCurrent 可能越界:
+      // BottomNavigationBar 断言 currentIndex < items.length, 越界直接崩掉整个 tabbar。
+      // 这里统一钳制: 越界时回落到第 0 个 tab(下一帧把 pageCurrent 与 PageView 也拉回去)。
+      int current = pageCurrent;
+      if (current < 0 || current >= items.length || current >= pages.length) {
+        current = 0;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || pageCurrent == 0) return;
+          setState(() => pageCurrent = 0);
+          _jumpSafely(0);
+          _syncHomeTabActive();
+        });
+      }
       // 切到「短剧/视频」tab 时, 底部导航栏整体转黑, 与全屏短剧页融为一体
       final bool isVideo =
           pageCurrent < _pageTypes.length && _pageTypes[pageCurrent] == 'video';
@@ -383,6 +430,8 @@ class _LayoutState extends State<Layout> {
           pageCurrent < _pageTypes.length && _pageTypes[pageCurrent] == 'home';
       // 仅未登录 + 当前在首页时才显示
       final bool showLoginBanner = notLogin && isHome;
+      // 全屏短剧模式(首页热门短剧「更多」进入): 隐藏底部导航栏
+      final bool hideTabBar = isVideo && videoStore.videoHideTabBar.value;
 
       return Scaffold(
         backgroundColor: const Color(0xFFFCF7EE),
@@ -391,8 +440,8 @@ class _LayoutState extends State<Layout> {
           physics: const NeverScrollableScrollPhysics(),
           children: pages,
         ),
-        // 底部导航栏(未登录时上方悬浮「立即登录」横幅)
-        bottomNavigationBar: Theme(
+        // 底部导航栏(未登录时上方悬浮「立即登录」横幅; 全屏短剧模式隐藏)
+        bottomNavigationBar: hideTabBar ? null : Theme(
           data: Theme.of(context).copyWith(
             splashColor: Colors.transparent,
             highlightColor: Colors.transparent,
@@ -418,7 +467,7 @@ class _LayoutState extends State<Layout> {
                     // tab 文字加粗(选中/未选中均加粗,字号保持 12)
                     selectedLabelStyle: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12.0),
                     unselectedLabelStyle: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12.0),
-                    currentIndex: pageCurrent,
+                    currentIndex: current,
                     items: items,
                     onTap: onNavTap,
                   ),

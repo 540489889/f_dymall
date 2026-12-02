@@ -205,6 +205,24 @@ class MemberApi {
     );
   }
 
+  /// 设置青少年(未成年)模式开关(/api/member/modifyteenager, 需登录)
+  /// * [isTeenager] 0 关闭 / 1 开启, 其他值后端返回参数错误
+  /// * [password] 4 位纯数字青少年模式密码
+  /// * 后端规则: 未设置密码时, 本次传入的 password 保存为密码并执行开启/关闭;
+  ///   已设置密码时必须传入正确密码; 密码非 4 位纯数字返回参数错误
+  static Future<dynamic> modifyTeenager({
+    required int isTeenager,
+    required String password,
+  }) {
+    return Request().post(
+      '/api/member/modifyteenager',
+      data: <String, dynamic>{
+        'is_teenager': isTeenager,
+        'password': password,
+      },
+    );
+  }
+
   /// 绑定微信(/api/member/bindWxopen)
   /// * [code] 微信授权 code(H5 uni.login provider=weixin onlyAuthorize)
   static Future<dynamic> bindWxopen(String code) {

@@ -146,11 +146,13 @@ class _PersonalInfoPageState extends State<PersonalInfoPage> {
                       ],
                     ),
                     const SizedBox(height: 16.0),
-                    // 个性化推荐 / 版本号
+                    // 个性化推荐 / 未成年模式 / 版本号
                     _group(
                       title: '其他',
                       items: <Widget>[
                         _switchItem(),
+                        // 未成年模式(青少年模式): 介绍/开启/关闭, 供 OPPO 等商店审核定位
+                        _navItem('未成年模式', () => Get.toNamed('/teen_mode')),
                         _versionItem(),
                       ],
                     ),

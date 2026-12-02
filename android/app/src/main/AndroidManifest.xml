@@ -139,6 +139,8 @@
         </intent>
         <!-- Android 11+ 包名可见性: 不声明时微信SDK的 isWXAppInstalled 恒返回 false -->
         <package android:name="com.tencent.mm" />
+        <!-- 拼多多商品详情: 立即购买时拉起拼多多APP -->
+        <package android:name="com.xunmeng.pinduoduo" />
     </queries>
 
     <!--
