@@ -51,6 +51,20 @@
 #   的 Runner.app, 再按 Payload/Runner.app 标准结构 zip 成 ipa, 完全绕开 exportArchive;
 #   并加了"产物/签名缺失即 exit 1"的校验, 不会再出现静默成功。
 #
+# 关键修复8 / Shorebird 热更新(USE_SHOREBIRD):
+#   普通 `flutter build` 产出的包**无法**接收 `shorebird patch`(补丁只认 shorebird
+#   release 产物), 所以线上包必须由 `shorebird release ios` 产出。为此 environment.vars
+#   增加开关 USE_SHOREBIRD:
+#     1 = 安装 Shorebird CLI 并走 `shorebird release ios`(默认, 产物可热更)
+#     0 = 退回 `flutter build ios --release` 老流程(应急出包, 无热更能力)
+#   Shorebird 内部仍是 flutter build ipa + exportArchive, 因此复用上一步
+#   `xcode-project use-profiles` 生成的 /Users/builder/export_options.plist 完成导出
+#   (手动签名的 teamID/signingStyle/provisioningProfiles 都在里面, 不会踩关键修复7 的坑)。
+#   前置条件:
+#     - shorebird.yaml 已提交到仓库(内含 app_id, 由 `shorebird init` 生成);
+#     - Codemagic 环境变量里配置 Secret 变量 SHOREBIRD_TOKEN(shorebird CLI 自动读取);
+#     - 打补丁时本地必须能找到 release 时的 git commit, 故建议对出包 commit 打 tag。
+#
 # 使用方式:
 #   1. 仓库根目录放置本文件
 #   2. Codemagic 项目设置 → Workflow → 选择 "codemagic.yaml"
@@ -61,6 +75,11 @@
 #      环境变量: CM_CERTIFICATE / CM_CERTIFICATE_PASSWORD / CM_PROVISIONING_PROFILE
 #      (均为 base64), 并在 environment.groups 引用该变量组。详见 environment 处注释。
 #      测试机 UDID 必须已加入 Apple Developer 后台并包含在描述文件里, 否则装不上。
+#   5. 热更新: 用 patch-ios-workflow 打补丁, 需填 release_version(见 workflow inputs)。
+#      发布节奏: default-workflow 出 release → 应用商店上架 → 之后改 Dart 代码 →
+#      patch-ios-workflow 推补丁; 原生/资源改动只能重新 release 发版。
+#      两个 workflow 的 flutter / SHOREBIRD_FLUTTER_VERSION 必须保持一致, 否则补丁会被
+#      判定为工具链不一致而拒绝下发。
 
 workflows:
   default-workflow:
@@ -80,6 +99,17 @@ workflows:
         #       要 ad-hoc / app-store 包只需替换证书与描述文件, 无需改这个值
         IPA_SIGNING: development
         BUNDLE_ID: com.chongloutech.lehui
+        # Shorebird 热更新开关: 1 = 用 shorebird release 构建(产物带补丁能力),
+        # 0 = 退回原 flutter build 流程(产物无法热更, 仅用于应急出包)。
+        # 注意: 线上包必须是 shorebird release 产物, 否则 shorebird patch 无法生效。
+        USE_SHOREBIRD: "1"
+        # shorebird 用哪份 Flutter 构建(传给 --flutter-version):
+        #   latest        = shorebird 自带 fork 的最新稳定版(默认, 首次接入最省事)
+        #   具体版本号(如 3.24.1) = 用该版本构建
+        # 注意: 同一个 release 及其后续 patch 必须用同一 Flutter 版本, 否则补丁可能被判定为
+        #       native/asset 变更而拒绝下发。确定长期热更后, 请把这里与 environment.flutter
+        #       一起钉成具体版本号。
+        SHOREBIRD_FLUTTER_VERSION: latest
       # ---- 手动签名: 必须配置的环境变量(不要用 ios_signing, 那是自动签名) ----
       # Codemagic → 项目设置 → Environment variables, 建一个变量组(如 ios_credentials),
       # 组里加 3 个变量, 全部勾选 Secret:
@@ -99,10 +129,40 @@ workflows:
         # 缓存 pod 下载的二进制(穿山甲/火山引擎 SDK zip), 避免每次都重新到
         # 字节跳动中国 CDN(sf3-fe-tos.pglstatp-toutiao.com) 拉取(海外机易 Connection reset)
         - $HOME/.cocoapods/downloads
+        # Shorebird CLI + 它自己的 Flutter fork(约 1GB+): 不缓存则每次构建都要重新
+        # 下载整份 Flutter 引擎, 在海外机极易超时, 必须持久化。
+        - $HOME/.shorebird
     scripts:
-      - name: Flutter packages get
+      - &step_pub_get
+        name: Flutter packages get
         script: flutter pub get
-      - name: 注册 Volcengine 源 + 设置部署目标 + 静态链接 + 安装 pods
+      - &step_install_shorebird
+        name: Install Shorebird CLI
+        script: |
+          set -e
+          if [ "$USE_SHOREBIRD" != "1" ]; then
+            echo "USE_SHOREBIRD=$USE_SHOREBIRD, 跳过 Shorebird 安装(走 flutter build ios 老流程)"
+            exit 0
+          fi
+          SB="$HOME/.shorebird/bin/shorebird"
+          if [ -x "$SB" ]; then
+            # $HOME/.shorebird 已在 cache_paths 里持久化, 命中缓存就不再下载(约 1GB+)
+            echo "Shorebird 已存在(缓存命中): $("$SB" --version)"
+          else
+            curl --proto '=https' --tlsv1.2 https://raw.githubusercontent.com/shorebirdtech/install/main/install.sh -sSf | bash
+          fi
+          # $CM_ENV 是 Codemagic 的跨步骤环境变量文件: 写进去后续步骤的 PATH 才带 shorebird
+          if [ -n "$CM_ENV" ]; then
+            echo 'PATH="$HOME/.shorebird/bin:$PATH"' >> "$CM_ENV"
+          fi
+          export PATH="$HOME/.shorebird/bin:$PATH"
+          shorebird --version
+          # SHOREBIRD_TOKEN 需在 Codemagic 环境变量里配成 Secret, CLI 会自动读取
+          if [ -z "$SHOREBIRD_TOKEN" ]; then
+            echo "WARN: 未配置 SHOREBIRD_TOKEN, 下一步 shorebird release 会因未登录失败"
+          fi
+      - &step_pod_install
+        name: 注册 Volcengine 源 + 设置部署目标 + 静态链接 + 安装 pods
         script: |
           set -e
           # ---- 网络/代理 ----
@@ -266,7 +326,8 @@ workflows:
           else
             echo "WARN: 未找到 $YYTEXT, 跳过源码兜底修补"
           fi
-      - name: Set up manual code signing (keychain + profile + certificate)
+      - &step_signing_keychain
+        name: Set up manual code signing (keychain + profile + certificate)
         script: |
           set -e
           if [ "$IPA_SIGNING" = "none" ]; then
@@ -295,7 +356,8 @@ workflows:
           else
             keychain add-certificates --certificate /tmp/certificate.p12 --certificate-password "$CM_CERTIFICATE_PASSWORD"
           fi
-      - name: Set up code signing settings on Xcode project
+      - &step_use_profiles
+        name: Set up code signing settings on Xcode project
         script: |
           set -e
           if [ "$IPA_SIGNING" != "none" ]; then
@@ -328,8 +390,33 @@ workflows:
             sed -i '' -E 's|^[[:space:]]*use_frameworks!.*$|  use_frameworks! :linkage => :static|' "$REPO_ROOT/ios/Podfile"
             grep -n -E "platform :ios|use_frameworks" "$REPO_ROOT/ios/Podfile" || true
           fi
-          if [ "$IPA_SIGNING" = "none" ]; then
+          if [ "$USE_SHOREBIRD" = "1" ] && [ "$IPA_SIGNING" != "none" ]; then
+            # ================= Shorebird 路径(产物带热更能力) =================
+            # shorebird release ios 内部就是 flutter build ipa, 因此必须给 exportArchive
+            # 一份完整 ExportOptions.plist; 上一步 `xcode-project use-profiles` 已按注入的
+            # 证书/描述文件生成默认路径的导出配置, 直接复用即可(避免关键修复7 的静默失败)。
+            EXPORT_PLIST="/Users/builder/export_options.plist"
+            if [ ! -f "$EXPORT_PLIST" ]; then
+              echo "ERROR: 未找到 $EXPORT_PLIST (xcode-project use-profiles 未生成导出配置)"
+              ls -lh /Users/builder/ 2>/dev/null || true
+              exit 1
+            fi
+            SHOREBIRD_BIN="$(command -v shorebird || echo "$HOME/.shorebird/bin/shorebird")"
+            [ -x "$SHOREBIRD_BIN" ] || { echo "ERROR: 未找到 shorebird CLI, 请检查 Install Shorebird CLI 步骤"; exit 1; }
+            # 清掉旧产物, 避免把上一轮(或 flutter build 遗留)的 ipa 当成本次产物
+            rm -rf build/ios/ipa build/ios/archive
+            SB_ARGS=""
+            if [ -n "$SHOREBIRD_FLUTTER_VERSION" ]; then
+              SB_ARGS="--flutter-version=$SHOREBIRD_FLUTTER_VERSION"
+            fi
+            # shellcheck disable=SC2086
+            "$SHOREBIRD_BIN" release ios $SB_ARGS --export-options-plist="$EXPORT_PLIST"
+          elif [ "$IPA_SIGNING" = "none" ]; then
             # 免签: 只编译出未签名的 Runner.app, 下一步手动打成 ipa(真机需本地重签名)
+            # 注意: 免签包无法上架, 也就谈不上热更, 即使 USE_SHOREBIRD=1 也走这里
+            if [ "$USE_SHOREBIRD" = "1" ]; then
+              echo "WARN: IPA_SIGNING=none 时忽略 USE_SHOREBIRD(免签包不能热更)"
+            fi
             flutter build ios --release --no-codesign
           else
             # 签名: xcode-project use-profiles 已把工程改成 Manual 签名(DEVELOPMENT_TEAM +
@@ -372,9 +459,19 @@ workflows:
             APP="build/ios/archive/Runner.xcarchive/Products/Applications/Runner.app"
           fi
           [ -d "$APP" ] || { echo "ERROR: 未找到 Runner.app"; exit 1; }
-          rm -rf build/ios/ipa && mkdir -p build/ios/ipa/Payload
-          cp -R "$APP" build/ios/ipa/Payload/
-          (cd build/ios/ipa && zip -qry Runner.ipa Payload && rm -rf Payload)
+          # Shorebird 路径下 shorebird release 已经通过 exportArchive 导出过 ipa, 直接用它
+          # (它带 SwiftSupport 等完整结构, 比手工 zip 更接近商店包); 没有才回退手工 zip。
+          EXISTING_IPA="$(ls build/ios/ipa/*.ipa 2>/dev/null | head -1 || true)"
+          if [ -n "$EXISTING_IPA" ] && [ -s "$EXISTING_IPA" ]; then
+            echo "复用构建阶段已导出的 ipa: $EXISTING_IPA"
+            if [ "$EXISTING_IPA" != "build/ios/ipa/Runner.ipa" ]; then
+              mv "$EXISTING_IPA" build/ios/ipa/Runner.ipa
+            fi
+          else
+            rm -rf build/ios/ipa && mkdir -p build/ios/ipa/Payload
+            cp -R "$APP" build/ios/ipa/Payload/
+            (cd build/ios/ipa && zip -qry Runner.ipa Payload && rm -rf Payload)
+          fi
           IPA="build/ios/ipa/Runner.ipa"
           [ -s "$IPA" ] || { echo "ERROR: 未生成 $IPA(打包失败)"; exit 1; }
           ls -lh build/ios/ipa/
@@ -395,3 +492,83 @@ workflows:
     #   email:
     #     recipients:
     #       - you@example.com
+
+  # ==========================================================================
+  # 补丁发布工作流: 跑 `shorebird patch ios`(热更新), 复用上面 release 的依赖/签名步骤
+  # ==========================================================================
+  patch-ios-workflow:
+    name: Patch iOS (Shorebird)
+    instance_type: mac_mini_m2
+    max_build_duration: 120
+    # 打补丁前必须让工作区代码处于「要修补的版本」上:
+    #   shorebird patch 是拿当前 commit 与 release 时的 commit 做 Dart 代码 diff,
+    #   因此请在启动构建时选择正确的分支/tag(release 出包后记得打 tag)。
+    # 只允许改 Dart 代码: 动原生代码/插件/资源/图标会被 shorebird 判定为
+    #   native/asset 变更而拒绝下发, 这类改动只能重新发版。
+    inputs:
+      release_version:
+        description: 要打补丁的 Shorebird release 版本号(与 `shorebird releases list` 一致, 如 1.0.0+1)
+    environment:
+      flutter: stable
+      xcode: latest
+      cocoapods: default
+      vars:
+        # 与 release workflow 保持完全一致(签名/开关/工具链), 否则补丁会构建失败
+        IPA_SIGNING: development
+        BUNDLE_ID: com.chongloutech.lehui
+        USE_SHOREBIRD: "1"
+        SHOREBIRD_FLUTTER_VERSION: latest
+        # 补丁下发轨道, 需与 release 时用的 track 一致
+        SHOREBIRD_TRACK: stable
+      groups:
+        - ios_credentials
+    cache:
+      cache_paths:
+        - $HOME/Library/Caches/CocoaPods
+        - $HOME/.cocoapods/repos
+        - $HOME/.cocoapods/downloads
+        - $HOME/.shorebird
+    scripts:
+      - *step_pub_get
+      - *step_install_shorebird
+      - *step_pod_install
+      - *step_signing_keychain
+      - *step_use_profiles
+      - name: Shorebird Patch iOS
+        script: |
+          set -e
+          REPO_ROOT="$(git rev-parse --show-toplevel)"
+          cd "$REPO_ROOT"
+          RELEASE_VERSION="${{ inputs.release_version }}"
+          if [ -z "$RELEASE_VERSION" ]; then
+            echo "ERROR: 未提供 release_version(要打补丁的 Shorebird release 版本号)"
+            exit 1
+          fi
+          # YYText 链式比较兜底修补(幂等, 与 release 流程一致; flutter build 会重新生成
+          # Podfile, 这里补一刀保证编译不因链式比较报错)
+          YYTEXT="$REPO_ROOT/ios/Pods/YYText/YYText/Component/YYTextLayout.m"
+          if [ -f "$YYTEXT" ]; then
+            sed -i '' \
+              -e 's/position = fabs(left - point\.x) < fabs(right - point\.x) < (right ? prev : next);/position = (fabs(left - point.x) < fabs(right - point.x)) ? prev : next;/' \
+              -e 's/position = fabs(left - point\.y) < fabs(right - point\.y) < (right ? prev : next);/position = (fabs(left - point.y) < fabs(right - point.y)) ? prev : next;/' \
+              "$YYTEXT"
+            grep -n "? prev : next" "$YYTEXT" || true
+          fi
+          EXPORT_PLIST="/Users/builder/export_options.plist"
+          if [ ! -f "$EXPORT_PLIST" ]; then
+            echo "ERROR: 未找到 $EXPORT_PLIST (xcode-project use-profiles 未生成导出配置)"
+            exit 1
+          fi
+          SHOREBIRD_BIN="$(command -v shorebird || echo "$HOME/.shorebird/bin/shorebird")"
+          [ -x "$SHOREBIRD_BIN" ] || { echo "ERROR: 未找到 shorebird CLI, 请检查 Install Shorebird CLI 步骤"; exit 1; }
+          SB_ARGS=""
+          if [ -n "$SHOREBIRD_FLUTTER_VERSION" ]; then
+            SB_ARGS="--flutter-version=$SHOREBIRD_FLUTTER_VERSION"
+          fi
+          # shellcheck disable=SC2086
+          "$SHOREBIRD_BIN" patch ios \
+            --release-version="$RELEASE_VERSION" \
+            --track="$SHOREBIRD_TRACK" \
+            $SB_ARGS \
+            --export-options-plist="$EXPORT_PLIST"
+    # 补丁不产出 ipa(只上传 patch), 因此不配置 artifacts, 避免产物收集报空
