@@ -94,10 +94,15 @@ workflows:
         # 是否签名(手动签名: 证书/描述文件通过 Codemagic 环境变量注入,
         # 由 `xcode-project use-profiles` 把 Xcode 工程切成 Manual 签名):
         #   none = 免签: flutter build ios --no-codesign, 压成 ipa 仅供校验包体(真机装不上)
-        #   其它任意值(当前 development) = 用注入的证书/描述文件签名 Runner.app 再压成 ipa
-        #   注: 具体签名类型取决于上传的 .p12 / .mobileprovision 本身,
-        #       要 ad-hoc / app-store 包只需替换证书与描述文件, 无需改这个值
-        IPA_SIGNING: development
+        #   其它任意值 = 用注入的证书/描述文件签名 Runner.app 再压成 ipa
+        # 当前注入的是正式分发证书, 故填 app-store:
+        #   .p12  = iPhone Distribution: Chonglou Digital Technology Chongqing Co., Ltd.
+        #           (Team 6P3CLQT9PD, 有效期至 2027-05-22)
+        #   .mobileprovision = App Store 类型(Name: lehui, beta-reports-active=true,
+        #           get-task-allow=false, 有效期至 2027-07-08, bundle com.chongloutech.lehui)
+        # 注: 导出方式由 `xcode-project use-profiles` 依据描述文件类型自动写进
+        #     export_options.plist(method=app-store), 这个值只用于跳过/启用签名流程。
+        IPA_SIGNING: app-store
         BUNDLE_ID: com.chongloutech.lehui
         # Shorebird 热更新开关: 1 = 用 shorebird release 构建(产物带补丁能力),
         # 0 = 退回原 flutter build 流程(产物无法热更, 仅用于应急出包)。
@@ -513,7 +518,7 @@ workflows:
       cocoapods: default
       vars:
         # 与 release workflow 保持完全一致(签名/开关/工具链), 否则补丁会构建失败
-        IPA_SIGNING: development
+        IPA_SIGNING: app-store
         BUNDLE_ID: com.chongloutech.lehui
         USE_SHOREBIRD: "1"
         SHOREBIRD_FLUTTER_VERSION: 3.44.0
