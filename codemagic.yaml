@@ -164,10 +164,21 @@ workflows:
           fi
           export PATH="$HOME/.shorebird/bin:$PATH"
           shorebird --version
-          # SHOREBIRD_TOKEN 需在 Codemagic 环境变量里配成 Secret, CLI 会自动读取
+          # ---- 登录凭证检查(必须, 否则后面 shorebird release 会以 exit 67 失败) ----
+          # CLI 从环境变量 SHOREBIRD_TOKEN 读取凭证, 所以必须让该变量进入构建环境:
+          #   方式 A: Codemagic → Environment variables 建项目级变量(不放进任何 group)
+          #   方式 B: 放进本文件 environment.groups 已引用的组(当前是 ios_credentials)
+          # 只放进"未被 groups 引用的组"里是无效的 —— 变量不会注入构建环境。
           if [ -z "$SHOREBIRD_TOKEN" ]; then
-            echo "WARN: 未配置 SHOREBIRD_TOKEN, 下一步 shorebird release 会因未登录失败"
+            echo "ERROR: 环境变量 SHOREBIRD_TOKEN 未注入, shorebird 无法登录"
+            echo "  请在 Codemagic → Environment variables 添加 SHOREBIRD_TOKEN(勾 Secure),"
+            echo "  或把它放进 ios_credentials 组(该组已被 codemagic.yaml 引用)。"
+            echo "  Token 来源: console.shorebird.dev → 组织 Settings → Service accounts → API key"
+            echo "  当前可见的 shorebird 相关环境变量:"
+            env | grep -i shorebird | sed 's/=.*/=<hidden>/' || echo "    (无)"
+            exit 1
           fi
+          echo "SHOREBIRD_TOKEN 已注入(长度 ${#SHOREBIRD_TOKEN})"
       - &step_pod_install
         name: 注册 Volcengine 源 + 设置部署目标 + 静态链接 + 安装 pods
         script: |
