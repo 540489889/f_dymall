@@ -115,26 +115,97 @@ class _AboutPageState extends State<AboutPage> {
   String get _icpLink => _str(_copyright['icp_link'], 'https://beian.miit.gov.cn/');
 
   /// 长按「版本号」弹出的版本信息(含热更新标记, 用于验证补丁是否下发成功)
+  /// 不用 AlertDialog: 默认样式是 Material 冷灰色, 与页面暖色调不搭, 这里自绘卡片。
   void _showVersionInfo() {
-    Get.dialog<void>(
-      AlertDialog(
-        title: const Text('版本信息'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            Text('版本号：$_fullVersion'),
-            const SizedBox(height: 10.0),
-            Text('补丁标记：$patchTag'),
-          ],
-        ),
-        actions: <Widget>[
-          TextButton(
-            onPressed: () => Get.back<void>(),
-            child: const Text('知道了'),
+    showDialog<void>(
+      context: context,
+      barrierColor: Colors.black.withValues(alpha: 0.32),
+      builder: (BuildContext ctx) => Dialog(
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        insetPadding: const EdgeInsets.symmetric(horizontal: 56.0),
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(22.0, 22.0, 22.0, 18.0),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(20.0),
+            boxShadow: <BoxShadow>[
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.12),
+                blurRadius: 28.0,
+                offset: const Offset(0.0, 10.0),
+              ),
+            ],
           ),
-        ],
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              // 标题: 品牌色竖条 + 文案
+              Row(
+                children: <Widget>[
+                  Container(
+                    width: 4.0,
+                    height: 16.0,
+                    decoration: BoxDecoration(
+                      color: _brandColor,
+                      borderRadius: BorderRadius.circular(2.0),
+                    ),
+                  ),
+                  const SizedBox(width: 8.0),
+                  const Text(
+                    '版本信息',
+                    style: TextStyle(
+                      fontSize: 16.0,
+                      fontWeight: FontWeight.w600,
+                      color: Color(0xFF3A2E24),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 18.0),
+              _infoLine('版本号', _fullVersion),
+              const SizedBox(height: 12.0),
+              _infoLine('补丁标记', patchTag),
+              const SizedBox(height: 22.0),
+              SizedBox(
+                height: 42.0,
+                child: TextButton(
+                  style: TextButton.styleFrom(
+                    backgroundColor: _brandColor,
+                    padding: EdgeInsets.zero,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(21.0)),
+                  ),
+                  onPressed: () => Navigator.of(ctx).pop(),
+                  child: const Text(
+                    '知道了',
+                    style: TextStyle(fontSize: 15.0, fontWeight: FontWeight.w600, color: Colors.white),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
+    );
+  }
+
+  /// 弹窗里的一行: 左标签 + 右值
+  Widget _infoLine(String label, String value) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        SizedBox(
+          width: 68.0,
+          child: Text(label, style: const TextStyle(fontSize: 13.5, color: Color(0xFF9A8C7E))),
+        ),
+        Expanded(
+          child: Text(
+            value,
+            style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500, color: Color(0xFF3A2E24)),
+          ),
+        ),
+      ],
     );
   }
 
