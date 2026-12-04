@@ -148,6 +148,10 @@ flutter:
     - assets/images/svg/
     - assets/SDK_Setting.json
     - assets/SDK_Setting_ios.json
+    # Shorebird 热更新必需: 运行时 updater 要读取 app_id, `shorebird release/patch` 也会
+    # 校验它是否被声明为 asset, 缺失会直接失败:
+    #   "Your pubspec.yaml does not have shorebird.yaml as a flutter asset."
+    - shorebird.yaml
 
   # To add assets to your application, add an assets section, like this:
   # assets:
