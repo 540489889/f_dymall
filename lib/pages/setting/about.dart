@@ -28,6 +28,14 @@ class AboutPage extends StatefulWidget {
 class _AboutPageState extends State<AboutPage> {
   String version = '';
 
+  /// 构建号(CFBundleVersion / versionCode), 与 version 拼成 "2.0.3+5"
+  String buildNumber = '';
+
+  /// 热更新验证标记: 每次打补丁改这里, 用肉眼确认补丁是否真的下发到了设备。
+  /// 基础包(2.0.3+5)里没有这一行, 打第一个补丁后应出现 "补丁测试 v1";
+  /// 之后每次补丁把 v1 改成 v2/v3..., 重启 App 两次即可看到变化。
+  static const String patchTag = '补丁测试 v1';
+
   @override
   void initState() {
     super.initState();
@@ -38,11 +46,23 @@ class _AboutPageState extends State<AboutPage> {
     try {
       final PackageInfo info = await PackageInfo.fromPlatform();
       if (!mounted) return;
-      setState(() => version = info.version);
+      setState(() {
+        version = info.version;
+        buildNumber = info.buildNumber;
+      });
     } catch (_) {
       if (!mounted) return;
-      setState(() => version = '');
+      setState(() {
+        version = '';
+        buildNumber = '';
+      });
     }
+  }
+
+  /// 完整版本号: 2.0.3+5
+  String get _fullVersion {
+    if (version.isEmpty) return '—';
+    return buildNumber.isEmpty ? version : '$version+$buildNumber';
   }
 
   /// 站点信息(后端 /api/config/init 的 site_info / siteInfo)
@@ -286,7 +306,16 @@ class _AboutPageState extends State<AboutPage> {
         );
 
     final List<Widget> rows = <Widget>[
-      _row('版本号', Text(version.isEmpty ? '—' : version, style: valueStyle)),
+      // 热更新验证标记: 打补丁时改 patchTag, 装到设备上对比这一行是否变化
+      _row(
+        '热更新标记',
+        Text(
+          patchTag,
+          style: const TextStyle(fontSize: 14.0, color: _brandColor, fontWeight: FontWeight.w600),
+        ),
+      ),
+      _divider(),
+      _row('版本号', Text(_fullVersion, style: valueStyle)),
       _divider(),
       _row('联系方式', Text(_contact, style: valueStyle)),
       _divider(),
