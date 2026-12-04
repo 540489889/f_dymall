@@ -167,6 +167,8 @@ class _AboutPageState extends State<AboutPage> {
               _infoLine('版本号', _fullVersion),
               const SizedBox(height: 12.0),
               _infoLine('补丁标记', patchTag),
+              const SizedBox(height: 12.0),
+              _infoLine('测试标记', '测试1'),
               const SizedBox(height: 22.0),
               SizedBox(
                 height: 42.0,
