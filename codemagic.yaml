@@ -87,7 +87,9 @@ workflows:
     instance_type: mac_mini_m2
     max_build_duration: 120
     environment:
-      flutter: 3.44.0
+      # 3.44.9(commit 0cae2fc0a4): 修复「iOS 安装 Shorebird 补丁后崩溃」的已知引擎 bug
+      # (受影响范围 3.44.0~3.44.8 及早期 3.44.9 构建 c2515c46c7)。不要退回 3.44.0。
+      flutter: 3.44.9
       xcode: latest
       cocoapods: default
       vars:
@@ -108,12 +110,13 @@ workflows:
         # 0 = 退回原 flutter build 流程(产物无法热更, 仅用于应急出包)。
         # 注意: 线上包必须是 shorebird release 产物, 否则 shorebird patch 无法生效。
         USE_SHOREBIRD: "1"
-        # shorebird 用哪份 Flutter 构建(传给 --flutter-version), 已与 environment.flutter
-        # 一起钉死为 3.44.0(与 pubspec.lock 要求 flutter>=3.44.0 / dart>=3.12.0 一致)。
+        # shorebird 用哪份 Flutter 构建(传给 --flutter-version), 必须与 environment.flutter
+        # 完全一致(当前 3.44.9 / commit 0cae2fc0a4)。
         # 为什么必须钉: 同一个 release 及其后续 patch 必须用同一 Flutter 版本, 否则补丁会被
         #   判定为 native/asset 变更而拒绝下发。以后升级 Flutter 时, 这两处要一起改, 且
         #   升级后必须重新发一次 release(旧 release 的补丁仍要用旧版本打)。
-        SHOREBIRD_FLUTTER_VERSION: 3.44.0
+        # 3.44.0 存在「iOS 装补丁后崩溃」的引擎 bug, 已废弃。
+        SHOREBIRD_FLUTTER_VERSION: 3.44.9
       # ---- 手动签名: 必须配置的环境变量(不要用 ios_signing, 那是自动签名) ----
       # Codemagic → 项目设置 → Environment variables, 建一个变量组(如 ios_credentials),
       # 组里加 3 个变量, 全部勾选 Secret:
@@ -153,8 +156,14 @@ workflows:
           fi
           SB="$HOME/.shorebird/bin/shorebird"
           if [ -x "$SB" ]; then
-            # $HOME/.shorebird 已在 cache_paths 里持久化, 命中缓存就不再下载(约 1GB+)
+            # $HOME/.shorebird 已在 cache_paths 里持久化, CLI 本体直接复用;
+            # 但必须升级到最新: 3.44.9(0cae2fc0a4) 需要 CLI >= 1.6.117,
+            # 缓存里的旧版会直接拒绝 --flutter-version=3.44.9。
             echo "Shorebird 已存在(缓存命中): $("$SB" --version)"
+            "$SB" update || {
+              echo "WARN: shorebird update 失败, 回退到重装安装脚本"
+              curl --proto '=https' --tlsv1.2 https://raw.githubusercontent.com/shorebirdtech/install/main/install.sh -sSf | bash
+            }
           else
             curl --proto '=https' --tlsv1.2 https://raw.githubusercontent.com/shorebirdtech/install/main/install.sh -sSf | bash
           fi
@@ -570,7 +579,8 @@ workflows:
       release_version:
         description: 要打补丁的 Shorebird release 版本号(与 `shorebird releases list` 一致, 如 1.0.0+1)
     environment:
-      flutter: 3.44.0
+      # 必须与 default-workflow 完全一致: 3.44.9(0cae2fc0a4)
+      flutter: 3.44.9
       xcode: latest
       cocoapods: default
       vars:
@@ -578,7 +588,7 @@ workflows:
         IPA_SIGNING: app-store
         BUNDLE_ID: com.chongloutech.lehui
         USE_SHOREBIRD: "1"
-        SHOREBIRD_FLUTTER_VERSION: 3.44.0
+        SHOREBIRD_FLUTTER_VERSION: 3.44.9
         # 补丁下发轨道, 需与 release 时用的 track 一致
         SHOREBIRD_TRACK: stable
       groups:
