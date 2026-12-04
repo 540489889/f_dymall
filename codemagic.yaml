@@ -351,6 +351,27 @@ workflows:
           else
             cat /tmp/pod_install.log
           fi
+          # 6.5) 修复 ITMS-90208: 预编译 framework 的 Info.plist 里 MinimumOSVersion 比它
+          #      自己二进制的最低版本旧, App Store 上传会直接拒收:
+          #        Invalid Bundle. The bundle Runner.app/Frameworks/WechatOpenSDK.framework
+          #        does not support the minimum OS Version specified in the Info.plist. (90208)
+          #      本仓库命中过 WechatOpenSDK-XCFramework 2.0.9。
+          #      处理: 把 Pods 下所有 .framework 的 MinimumOSVersion 统一抬到工程部署目标
+          #      ($IOS_MIN = 15.0)。只改声明值、不动二进制; 声明值 >= 二进制实际最低版本
+          #      即可通过 Apple 校验(应用本身也要求 15.0, 不会放宽兼容范围)。
+          echo "---- framework MinimumOSVersion(修复前) ----"
+          find Pods -path "*.framework/Info.plist" -print0 2>/dev/null | while IFS= read -r -d '' p; do
+            printf '  %-8s %s\n' "$(/usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "$p" 2>/dev/null || echo '-')" "$p"
+          done
+          find Pods -path "*.framework/Info.plist" -print0 2>/dev/null | while IFS= read -r -d '' p; do
+            if /usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "$p" >/dev/null 2>&1; then
+              /usr/libexec/PlistBuddy -c "Set :MinimumOSVersion $IOS_MIN" "$p" 2>/dev/null || true
+            fi
+          done
+          echo "---- framework MinimumOSVersion(修复后) ----"
+          find Pods -path "*.framework/Info.plist" -print0 2>/dev/null | while IFS= read -r -d '' p; do
+            printf '  %-8s %s\n' "$(/usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "$p" 2>/dev/null || echo '-')" "$p"
+          done
           # 7) 兜底: pod install 之后再直接改写 YYText 源码一次。
           #    原因: 下一步 `flutter build ios` 会打印 "Upgrading Podfile" 重新生成 Podfile,
           #    可能把上面注入的 post_install 钩子冲掉, 此时只有源码已被改写才安全。
