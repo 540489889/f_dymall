@@ -462,6 +462,23 @@ workflows:
             sed -i '' -E 's|^[[:space:]]*use_frameworks!.*$|  use_frameworks! :linkage => :static|' "$REPO_ROOT/ios/Podfile"
             grep -n -E "platform :ios|use_frameworks" "$REPO_ROOT/ios/Podfile" || true
           fi
+          # 6.6) ITMS-90208 根治: Flutter 3.44.9 在构建阶段会再跑一次 pod install
+          #      ("Adding Swift Package Manager integration" + "Running pod install"),
+          #      它会从 ~/.cocoapods/downloads 重新解包 framework, 把前面在 Pods/ 里
+          #      改好的 MinimumOSVersion 覆盖回原值。必须同时改「下载缓存」这个源头。
+          IOS_MIN=15.0
+          echo "---- framework MinimumOSVersion -> $IOS_MIN (CocoaPods 下载缓存) ----"
+          find "$HOME/.cocoapods/downloads" -path "*.framework/Info.plist" -print0 2>/dev/null | while IFS= read -r -d '' p; do
+            if /usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "$p" >/dev/null 2>&1; then
+              /usr/libexec/PlistBuddy -c "Set :MinimumOSVersion $IOS_MIN" "$p" 2>/dev/null || true
+            fi
+          done
+          echo "---- framework MinimumOSVersion -> $IOS_MIN (当前 Pods) ----"
+          find "$REPO_ROOT/ios/Pods" -path "*.framework/Info.plist" -print0 2>/dev/null | while IFS= read -r -d '' p; do
+            if /usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "$p" >/dev/null 2>&1; then
+              /usr/libexec/PlistBuddy -c "Set :MinimumOSVersion $IOS_MIN" "$p" 2>/dev/null || true
+            fi
+          done
           if [ "$USE_SHOREBIRD" = "1" ] && [ "$IPA_SIGNING" != "none" ]; then
             # ================= Shorebird 路径(产物带热更能力) =================
             # shorebird release ios 内部就是 flutter build ipa, 因此必须给 exportArchive
@@ -531,6 +548,20 @@ workflows:
             APP="build/ios/archive/Runner.xcarchive/Products/Applications/Runner.app"
           fi
           [ -d "$APP" ] || { echo "ERROR: 未找到 Runner.app"; exit 1; }
+          # ITMS-90208 产物校验: 最终 Runner.app 里的 WechatOpenSDK.framework 若仍声明
+          # 低于二进制实际 minos 的值, Apple 会直接拒收。这里提前失败, 不再让用户下载
+          # 一个必然上传失败的 ipa。
+          FW_PLIST="$APP/Frameworks/WechatOpenSDK.framework/Info.plist"
+          if [ -f "$FW_PLIST" ]; then
+            FW_MIN="$(/usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "$FW_PLIST" 2>/dev/null || echo '-')"
+            echo "WechatOpenSDK.framework MinimumOSVersion = $FW_MIN (期望 15.0)"
+            if [ "$FW_MIN" != "15.0" ]; then
+              echo "ERROR: ITMS-90208 会复发 —— CocoaPods 缓存修复未生效, 请检查 6.6 步骤日志"
+              exit 1
+            fi
+          else
+            echo "WARN: 未找到 $FW_PLIST, 跳过 ITMS-90208 校验"
+          fi
           # Shorebird 路径下 shorebird release 已经通过 exportArchive 导出过 ipa, 直接用它
           # (它带 SwiftSupport 等完整结构, 比手工 zip 更接近商店包); 没有才回退手工 zip。
           EXISTING_IPA="$(ls build/ios/ipa/*.ipa 2>/dev/null | head -1 || true)"
