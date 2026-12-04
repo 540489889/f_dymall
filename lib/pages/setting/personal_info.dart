@@ -38,8 +38,6 @@ class _PersonalInfoPageState extends State<PersonalInfoPage> {
   bool loading = false;
   // 个性化推荐开关(本地持久化, 对齐 H5 storage: condSwitch)
   bool personalizedRecommend = true;
-  // 版本号(pubspec version)
-  static const String version = '1.0.0';
   static const String _switchKey = 'condSwitch';
 
   @override
@@ -146,14 +144,13 @@ class _PersonalInfoPageState extends State<PersonalInfoPage> {
                       ],
                     ),
                     const SizedBox(height: 16.0),
-                    // 个性化推荐 / 未成年模式 / 版本号
+                    // 个性化推荐 / 未成年模式
                     _group(
                       title: '其他',
                       items: <Widget>[
                         _switchItem(),
                         // 未成年模式(青少年模式): 介绍/开启/关闭, 供 OPPO 等商店审核定位
                         _navItem('未成年模式', () => Get.toNamed('/teen_mode')),
-                        _versionItem(),
                       ],
                     ),
                     const SizedBox(height: 24.0),
@@ -350,24 +347,6 @@ class _PersonalInfoPageState extends State<PersonalInfoPage> {
               const Icon(Icons.chevron_right, size: 18.0, color: Colors.black26),
             ],
           ),
-        ),
-      ),
-    );
-  }
-
-  Widget _versionItem() {
-    return GestureDetector(
-      onTap: () => MyDialog.toast('当前已是最新版本(v$version)'),
-      behavior: HitTestBehavior.opaque,
-      child: Container(
-        color: Colors.white,
-        padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 16.0),
-        child: Row(
-          children: [
-            const Expanded(
-                child: Text('版本号', style: TextStyle(fontSize: 15.0, color: Colors.black87))),
-            Text(version, style: const TextStyle(fontSize: 15.0, color: Colors.black54)),
-          ],
         ),
       ),
     );
