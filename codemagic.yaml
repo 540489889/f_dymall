@@ -87,7 +87,7 @@ workflows:
     instance_type: mac_mini_m2
     max_build_duration: 120
     environment:
-      flutter: stable
+      flutter: 3.44.0
       xcode: latest
       cocoapods: default
       vars:
@@ -103,13 +103,12 @@ workflows:
         # 0 = 退回原 flutter build 流程(产物无法热更, 仅用于应急出包)。
         # 注意: 线上包必须是 shorebird release 产物, 否则 shorebird patch 无法生效。
         USE_SHOREBIRD: "1"
-        # shorebird 用哪份 Flutter 构建(传给 --flutter-version):
-        #   latest        = shorebird 自带 fork 的最新稳定版(默认, 首次接入最省事)
-        #   具体版本号(如 3.24.1) = 用该版本构建
-        # 注意: 同一个 release 及其后续 patch 必须用同一 Flutter 版本, 否则补丁可能被判定为
-        #       native/asset 变更而拒绝下发。确定长期热更后, 请把这里与 environment.flutter
-        #       一起钉成具体版本号。
-        SHOREBIRD_FLUTTER_VERSION: latest
+        # shorebird 用哪份 Flutter 构建(传给 --flutter-version), 已与 environment.flutter
+        # 一起钉死为 3.44.0(与 pubspec.lock 要求 flutter>=3.44.0 / dart>=3.12.0 一致)。
+        # 为什么必须钉: 同一个 release 及其后续 patch 必须用同一 Flutter 版本, 否则补丁会被
+        #   判定为 native/asset 变更而拒绝下发。以后升级 Flutter 时, 这两处要一起改, 且
+        #   升级后必须重新发一次 release(旧 release 的补丁仍要用旧版本打)。
+        SHOREBIRD_FLUTTER_VERSION: 3.44.0
       # ---- 手动签名: 必须配置的环境变量(不要用 ios_signing, 那是自动签名) ----
       # Codemagic → 项目设置 → Environment variables, 建一个变量组(如 ios_credentials),
       # 组里加 3 个变量, 全部勾选 Secret:
@@ -509,7 +508,7 @@ workflows:
       release_version:
         description: 要打补丁的 Shorebird release 版本号(与 `shorebird releases list` 一致, 如 1.0.0+1)
     environment:
-      flutter: stable
+      flutter: 3.44.0
       xcode: latest
       cocoapods: default
       vars:
@@ -517,7 +516,7 @@ workflows:
         IPA_SIGNING: development
         BUNDLE_ID: com.chongloutech.lehui
         USE_SHOREBIRD: "1"
-        SHOREBIRD_FLUTTER_VERSION: latest
+        SHOREBIRD_FLUTTER_VERSION: 3.44.0
         # 补丁下发轨道, 需与 release 时用的 track 一致
         SHOREBIRD_TRACK: stable
       groups:
