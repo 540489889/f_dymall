@@ -220,7 +220,7 @@ final class DramaSwipeManager: NSObject {
             "params": params,
         ]
         DispatchQueue.main.async {
-            sink(payload)
+            sink(flutterCodecSafeDictionary(payload))
         }
     }
 

@@ -353,7 +353,7 @@ extension GridVideoPlatformView: LCDGridVideoViewControllerDelegate {
         eventData["gridId"] = gridId
 
         DispatchQueue.main.async {
-            eventSink(eventData)
+            eventSink(flutterCodecSafeDictionary(eventData))
         }
     }
 }

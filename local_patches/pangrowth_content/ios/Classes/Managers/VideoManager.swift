@@ -635,7 +635,7 @@ class VideoManager: NSObject, LCDGridVideoViewControllerDelegate, LCDVideoCardPr
         ]
 
         DispatchQueue.main.async { [weak self] in
-            self?.eventSink?(eventData)
+            self?.eventSink?(flutterCodecSafeDictionary(eventData))
         }
 
         print("VideoManager: Event sent - \(eventType): \(data)")

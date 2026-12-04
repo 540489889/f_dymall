@@ -464,7 +464,7 @@ class ContentManager: NSObject {
             guard let self = self else { return }
             self.isStarting = false
             if hasError {
-                result(FlutterError(code: "START_FAILED", message: "部分模块启动失败", details: firstError))
+                result(FlutterError(code: "START_FAILED", message: "部分模块启动失败", details: flutterCodecSafe(firstError)))
             } else {
                 self.isStarted = self.dramaModuleStarted || self.storyModuleStarted || self.videoModuleStarted
                 self.applyPersonalizationPreferenceIfNeeded()
@@ -492,7 +492,7 @@ class ContentManager: NSObject {
                     var normalized: [String: Any] = [:]
                     for (key, value) in info {
                         if let stringKey = key as? String {
-                            normalized[stringKey] = value
+                            normalized[stringKey] = flutterCodecSafe(value)
                         }
                     }
                     if !normalized.isEmpty {
@@ -672,7 +672,9 @@ class ContentManager: NSObject {
         var result: [String: Any] = [:]
         for (key, value) in info {
             if let keyString = key as? String {
-                result[keyString] = value
+                // 必须清洗: SDK 的 userInfo 里可能带 NSError/自定义对象,
+                // 直接回传会让 StandardMessageCodec 断言失败并崩溃
+                result[keyString] = flutterCodecSafe(value)
             }
         }
         return result
@@ -1765,7 +1767,8 @@ class ContentManager: NSObject {
             print("✅ [ContentManager] 事件已发送到Flutter")
         }
 
-        eventSink(event)
+        // 事件通道同样走 StandardMessageCodec, 必须先清洗再发, 否则同样会断言崩溃
+        eventSink(flutterCodecSafeDictionary(event))
     }
 }
 

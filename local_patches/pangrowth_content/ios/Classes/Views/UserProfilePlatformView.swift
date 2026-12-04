@@ -340,7 +340,7 @@ extension UserProfilePlatformView {
         eventData["profileId"] = profileId
 
         DispatchQueue.main.async {
-            eventSink(eventData)
+            eventSink(flutterCodecSafeDictionary(eventData))
         }
     }
 }
