@@ -133,6 +133,9 @@ workflows:
         # 缓存 pod 下载的二进制(穿山甲/火山引擎 SDK zip), 避免每次都重新到
         # 字节跳动中国 CDN(sf3-fe-tos.pglstatp-toutiao.com) 拉取(海外机易 Connection reset)
         - $HOME/.cocoapods/downloads
+        # 缓存已解压的 Pods 工程: Podfile.lock 未变时 pod install 直接复用, 几秒完成;
+        # 否则每次都要重新解压几百 MB 的穿山甲/火山 SDK。Podfile 变了 CocoaPods 会自行增量处理。
+        - ios/Pods
         # Shorebird CLI + 它自己的 Flutter fork(约 1GB+): 不缓存则每次构建都要重新
         # 下载整份 Flutter 引擎, 在海外机极易超时, 必须持久化。
         - $HOME/.shorebird
@@ -181,15 +184,22 @@ workflows:
             echo "已启用网络代理: $https_proxy"
           fi
           # 网络操作重试封装, 容忍海外机瞬时超时
+          # 等待时间刻意压短(5s, 最多 4 次): 原为 15s/6 次, 网络抖动时仅等待就多花 1-2 分钟,
+          # 而 CDN 瞬时失败通常是立刻恢复的, 长等待收益很低。
           retry() {
-            local n=0 max=6
+            local n=0 max=4
             until "$@"; do
               n=$((n+1))
               if [ "$n" -ge "$max" ]; then echo "已重试 $max 次仍失败: $*"; return 1; fi
-              echo "网络操作失败, 15s 后第 $n 次重试..."; sleep 15
+              echo "网络操作失败, 5s 后第 $n 次重试..."; sleep 5
             done
           }
           cd ios
+          # 0) 诊断: 打印各 spec 仓库体量, 便于判断 pod repo update 慢在哪
+          #    (trunk 若是 1.3GB 的 git 全量克隆会极慢; 用 CDN 源时它应该很小)
+          echo "---- pod repo list ----"; pod repo list || true
+          echo "---- ~/.cocoapods/repos 体量 ----"; du -sh "$HOME/.cocoapods/repos"/* 2>/dev/null || true
+          echo "---- ios/Pods 体量(缓存命中时非空) ----"; du -sh Pods 2>/dev/null || echo "Pods 不存在"
           # 确保 Podfile 存在(Flutter 首次 build 时生成; 缺失则补生成)
           [ -f Podfile ] || flutter create --platforms=ios .
           # 1) 显式声明 platform 并提高最低版本(Flutter pod 要求比模板默认 13.0 更高的
@@ -286,14 +296,12 @@ workflows:
             grep -q "YYTEXT_CHAINED_FIX" Podfile || { echo "ERROR: 未能注入 YYText 链式比较修复"; exit 1; }
           fi
           cat Podfile
-          # 6) 增量刷新 specs: ~/.cocoapods/repos 已通过 cache_paths 持久化(不再 rm 全量重建),
-          #    增量 pod repo update 远快于全量克隆且保持 specs 新鲜; 所有网络操作均带重试。
-          retry pod repo update
-          # 6+) pod install: 先跑一次看结果
-          #     * 报 "higher minimum deployment target" = 部署目标还是低了(Flutter stable 又升了),
-          #       自动再把 platform + 工程部署目标抬到 17.0 重试一次
-          #     * 其它失败(基本都是网络)走原来的重试封装
-          if ! pod install --repo-update > /tmp/pod_install.log 2>&1; then
+          # 6) pod install(不带 --repo-update)
+          #    原实现是 `pod repo update` + `pod install --repo-update`, 等于把 3 个 spec 源
+          #    (CDN trunk + volcengine 4MB git + aliyun 1MB git)全量刷新跑了两遍, 海外机构建
+          #    时这一段常占 5-8 分钟。现在: 默认直接用已缓存的 specs 安装(lock 未变时只需几秒),
+          #    只有真的报"索引过期/找不到 spec"时才刷新重试。
+          if ! pod install > /tmp/pod_install.log 2>&1; then
             cat /tmp/pod_install.log
             if grep -q "higher minimum deployment target" /tmp/pod_install.log; then
               IOS_MIN=17.0
@@ -303,14 +311,19 @@ workflows:
                 sed -i '' "s|IPHONEOS_DEPLOYMENT_TARGET = [0-9.]*;|IPHONEOS_DEPLOYMENT_TARGET = $IOS_MIN;|g" "$PBX"
               fi
               rm -f Podfile.lock
-              retry pod install --repo-update
+              retry pod install
             elif grep -q "statically linked binaries" /tmp/pod_install.log; then
               echo "动态链接与静态二进制冲突, 强制改成静态链接重试"
               sed -i '' -E 's|^[[:space:]]*use_frameworks!.*$|  use_frameworks! :linkage => :static|' Podfile
               rm -f Podfile.lock
-              retry pod install --repo-update
+              retry pod install
+            elif grep -qE "out-of-date|could not find|None of your spec sources contain|Unable to find a specification|could not find compatible versions" /tmp/pod_install.log; then
+              echo "spec 索引过期或缺失, 刷新后重试(仅此时才联网更新 specs)"
+              retry pod repo update
+              retry pod install
             else
-              retry pod install --repo-update
+              # 其余失败多为网络(二进制下载), 只重试安装, 不重复刷新 specs
+              retry pod install
             fi
           else
             cat /tmp/pod_install.log
@@ -531,6 +544,7 @@ workflows:
         - $HOME/Library/Caches/CocoaPods
         - $HOME/.cocoapods/repos
         - $HOME/.cocoapods/downloads
+        - ios/Pods
         - $HOME/.shorebird
     scripts:
       - *step_pub_get
