@@ -160,9 +160,11 @@ workflows:
             # 但必须升级到最新: 3.44.9(0cae2fc0a4) 需要 CLI >= 1.6.117,
             # 缓存里的旧版会直接拒绝 --flutter-version=3.44.9。
             echo "Shorebird 已存在(缓存命中): $("$SB" --version)"
-            "$SB" update || {
-              echo "WARN: shorebird update 失败, 回退到重装安装脚本"
-              curl --proto '=https' --tlsv1.2 https://raw.githubusercontent.com/shorebirdtech/install/main/install.sh -sSf | bash
+            # 注意: 升级命令是 `shorebird upgrade`(不是 update);
+            # 直接跑安装脚本遇到已安装会报错, 必须带 --force。
+            "$SB" upgrade || {
+              echo "WARN: shorebird upgrade 失败, 回退到 --force 重装"
+              curl --proto '=https' --tlsv1.2 -sSfL https://shorebird.dev/install.sh | bash -s -- --force
             }
           else
             curl --proto '=https' --tlsv1.2 https://raw.githubusercontent.com/shorebirdtech/install/main/install.sh -sSf | bash
