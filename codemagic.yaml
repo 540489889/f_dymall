@@ -225,7 +225,10 @@ workflows:
           grep -q "^platform :ios" Podfile || printf 'platform :ios, \"%s\"\n%s\n' "$IOS_MIN" "$(cat Podfile)" > Podfile
           # 1.1) Xcode 工程的部署目标必须与 Podfile 对齐: 否则 Runner 还按 iOS 13.0 编译,
           #      链接 min OS 15.0 的 pod 时直接失败("module compiled for a higher minimum OS")
-          PBX="../Runner.xcodeproj/project.pbxproj"
+          #      注意: 此处已 cd 进 ios/, 工程就在当前目录下。之前写成 "../Runner.xcodeproj"
+          #      指向仓库根目录(不存在), 日志里一直报 "No such file or directory" 却因 || true
+          #      静默通过, 等于这一步从未生效。
+          PBX="Runner.xcodeproj/project.pbxproj"
           if [ -f "$PBX" ]; then
             sed -i '' "s|IPHONEOS_DEPLOYMENT_TARGET = [0-9.]*;|IPHONEOS_DEPLOYMENT_TARGET = $IOS_MIN;|g" "$PBX"
           fi
@@ -239,18 +242,27 @@ workflows:
           if ! pod repo list | grep -q aliyun-specs; then
             retry pod repo add aliyun https://github.com/aliyun/aliyun-specs.git
           fi
-          # 3) 显式写入 Podfile 的 source(官方推荐做法): 官方 CDN + Volcengine + 阿里云推送
-          #    先剥离已有 source 行避免重复, 再统一在顶部写入三行
-          if ! grep -q "aliyun-specs" Podfile; then
+          # 3) 强制把 trunk 源换成 CDN(海外机构建的关键优化)
+          #    仓库 Podfile 为了国内开发用的是清华 git 镜像:
+          #      source 'https://mirrors.tuna.tsinghua.edu.cn/git/CocoaPods/Specs.git'
+          #    那是 1.3GB 的全量 git 仓库, Codemagic 海外机跨境克隆一次要 8-10 分钟
+          #    (日志: Cloning spec repo `tsinghua-git-cocoapods`), 是 pod 步骤耗时的主因;
+          #    CDN 源按需下载, 本地只占约 1MB。
+          #    原判据是 grep "aliyun-specs", 而仓库 Podfile 本来就写了该 source, 条件恒不成立,
+          #    改写被跳过 -> 清华镜像被原样带进构建。现改为"不是 CDN 就改写", 不影响本地开发。
+          if ! grep -q "cdn.cocoapods.org" Podfile; then
             TMP=$(mktemp)
             {
               echo "source 'https://cdn.cocoapods.org/'"
               echo "source 'https://github.com/volcengine/volcengine-specs.git'"
               echo "source 'https://github.com/aliyun/aliyun-specs.git'"
-              grep -v "^\s*source " Podfile
+              # 用 POSIX 字符类而非 \s: macOS 的 BSD grep 不支持 \s
+              grep -v "^[[:space:]]*source " Podfile
             } > "$TMP"
             mv "$TMP" Podfile
           fi
+          # 3.1) 清掉历史构建可能缓存下来的清华镜像仓库(1.3GB git 仓库), 避免拖慢缓存恢复/保存
+          rm -rf "$HOME/.cocoapods/repos/tsinghua-git-cocoapods" 2>/dev/null || true
           # 4) 关键: 穿山甲/火山引擎 SDK 含静态二进制, use_frameworks! 必须是 static linkage。
           #    坑: 之前只在改前 grep 一次就 sed, 既不校验结果也不管行尾空白/缩进,
           #    一旦没命中就静默往下走, 直到 pod install 报 "transitive dependencies that
