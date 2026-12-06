@@ -7,6 +7,12 @@
 # It is not a secret and can be shared publicly.
 app_id: 63038d1f-034a-4059-8fb9-12f1ffdf9308
 
+# 国内网络下 api.shorebird.dev 经常不可达, 通过自建反向代理转发
+# check / events 请求(后端: https://otalehui.daofly.com)。
+# 注意: 只代理 API, 补丁包仍从 cdn.shorebird.cloud 下载。
+# 该文件是编译期 asset, 修改后必须重新构建并发布基础包。
+base_url: https://otalehui.daofly.com
+
 # auto_update controls if Shorebird should automatically update in the background on launch.
 # If auto_update: false, you will need to use package:shorebird_code_push to trigger updates.
 # https://pub.dev/packages/shorebird_code_push
