@@ -374,26 +374,49 @@ workflows:
           #      自己二进制的最低版本旧, App Store 上传会直接拒收:
           #        Invalid Bundle. The bundle Runner.app/Frameworks/WechatOpenSDK.framework
           #        does not support the minimum OS Version specified in the Info.plist. (90208)
-          #      本仓库命中过 WechatOpenSDK-XCFramework 2.0.9。
-          #      处理: 把 Pods 下所有 .framework 的 MinimumOSVersion 统一抬到工程部署目标
-          #      ($IOS_MIN = 15.0)。只改声明值、不动二进制; 声明值 >= 二进制实际最低版本
-          #      即可通过 Apple 校验(应用本身也要求 15.0, 不会放宽兼容范围)。
-          echo "---- framework MinimumOSVersion(修复前) ----"
-          find Pods -path "*.framework/Info.plist" -print0 2>/dev/null | while IFS= read -r -d '' p; do
-            printf '  %-8s %s\n' "$(/usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "$p" 2>/dev/null || echo '-')" "$p"
-          done
-          #      注意「只抬不降」: 个别 pod 的二进制本身要求 iOS 16/17, 若把它的声明值
-          #      强行下调到 15.0, 反而会制造新的 ITMS-90208。故仅在当前声明值 < $IOS_MIN
-          #      时才抬升, 已经更高的保持原样。
-          find Pods -path "*.framework/Info.plist" -print0 2>/dev/null | while IFS= read -r -d '' p; do
-            cur="$(/usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "$p" 2>/dev/null || echo '')"
-            [ -n "$cur" ] || continue
-            # sort -V 取较小者: 结果等于 cur 说明 cur <= $IOS_MIN, 需要抬升
-            if [ "$(printf '%s\n%s\n' "$cur" "$IOS_MIN" | sort -V | head -1)" = "$cur" ]; then
-              /usr/libexec/PlistBuddy -c "Set :MinimumOSVersion $IOS_MIN" "$p" 2>/dev/null || true
-            fi
-          done
-          echo "---- framework MinimumOSVersion(修复后) ----"
+          #      本仓库命中过 WechatOpenSDK-XCFramework 2.0.9(声明 12.0 / 二进制 minos 15.0)。
+          #      处理: 目标值 = max($IOS_MIN, 该 framework 二进制的实际 minos), 只抬不降。
+          #        声明值 < 二进制实际 minos -> 报 90208;
+          #        声明值 > 二进制实际 minos -> 合法(只是缩小支持范围), 不必抬高。
+          #      重要: 只改 ios/Pods 没用。`flutter build` 内部还会再跑一次 pod install
+          #      ("Running pod install..."), 从 CocoaPods 下载缓存重新解包 vendored
+          #      framework, 把 Pods 里改好的值覆盖回原值。必须连缓存源头一起改:
+          #        $HOME/Library/Caches/CocoaPods -> CocoaPods 1.x 默认缓存(真正生效的那个)
+          #        $HOME/.cocoapods/downloads     -> 旧版路径(保留兼容)
+          #        ios/Pods                       -> 当前工程实际参与编译的副本
+          bump_fw_min() {
+            root="$1"
+            [ -d "$root" ] || { echo "  (跳过: 目录不存在) $root"; return 0; }
+            echo "  ---- $root ----"
+            find "$root" -path "*.framework/Info.plist" -print0 2>/dev/null | while IFS= read -r -d '' p; do
+              cur="$(/usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "$p" 2>/dev/null || echo '')"
+              [ -n "$cur" ] || continue
+              d="$(dirname "$p")"
+              bin="$d/$(basename "$d" .framework)"
+              act=""
+              if [ -f "$bin" ]; then
+                act="$(vtool -show-build "$bin" 2>/dev/null | awk '/minos /{print $2; exit}')"
+              fi
+              target="$IOS_MIN"
+              # act > target 时以 act 为准(二进制要求更高的系统版本)
+              if [ -n "$act" ] && [ "$(printf '%s\n%s\n' "$act" "$target" | sort -V | head -1)" = "$target" ]; then
+                target="$act"
+              fi
+              # 只抬不降: cur <= target 才写
+              if [ "$(printf '%s\n%s\n' "$cur" "$target" | sort -V | head -1)" = "$cur" ]; then
+                if /usr/libexec/PlistBuddy -c "Set :MinimumOSVersion $target" "$p" 2>/dev/null; then
+                  echo "    $cur -> $target  $p"
+                else
+                  echo "    WARN: 写入失败(只读?) $cur -> $target  $p"
+                fi
+              fi
+            done
+          }
+          echo "---- framework MinimumOSVersion 修复(目标 >= $IOS_MIN 且 >= 二进制 minos) ----"
+          bump_fw_min "$HOME/Library/Caches/CocoaPods"
+          bump_fw_min "$HOME/.cocoapods/downloads"
+          bump_fw_min "Pods"
+          echo "---- framework MinimumOSVersion(修复后: 当前 Pods) ----"
           find Pods -path "*.framework/Info.plist" -print0 2>/dev/null | while IFS= read -r -d '' p; do
             printf '  %-8s %s\n' "$(/usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "$p" 2>/dev/null || echo '-')" "$p"
           done
@@ -477,17 +500,14 @@ workflows:
             grep -n -E "platform :ios|use_frameworks" "$REPO_ROOT/ios/Podfile" || true
           fi
           # 6.6) ITMS-90208 根治: Flutter 3.44.9 在构建阶段会再跑一次 pod install
-          #      ("Adding Swift Package Manager integration" + "Running pod install"),
-          #      它会从 ~/.cocoapods/downloads 重新解包 framework, 把前面在 Pods/ 里
-          #      改好的 MinimumOSVersion 覆盖回原值。必须同时改「下载缓存」这个源头。
+          #      ("Running pod install..."), 从 CocoaPods 下载缓存重新解包 framework,
+          #      把 Pods/ 里改好的 MinimumOSVersion 覆盖回原值。所以必须连缓存源头一起改。
+          #      目标值 = max($IOS_MIN, 该 framework 二进制实际 minos), 只抬不降。
           IOS_MIN=15.0
-          # 目标声明值 = max($IOS_MIN, 该 framework 二进制的实际 minos):
-          #   - 声明值 < 二进制实际 minos  -> Apple 报 ITMS-90208(声明不支持自己的二进制)
-          #   - 声明值 > 二进制实际 minos  -> 合法, 只是缩小了支持范围, 故不主动抬高
-          # 只抬不降: 已经是高版本(如某 pod 真要求 iOS 17)的保持原样, 不被下调。
           bump_fw_min() {
             root="$1"
-            [ -d "$root" ] || return 0
+            [ -d "$root" ] || { echo "  (跳过: 目录不存在) $root"; return 0; }
+            echo "  ---- $root ----"
             find "$root" -path "*.framework/Info.plist" -print0 2>/dev/null | while IFS= read -r -d '' p; do
               cur="$(/usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "$p" 2>/dev/null || echo '')"
               [ -n "$cur" ] || continue
@@ -504,19 +524,18 @@ workflows:
               fi
               # cur <= target 时才写(只抬不降)
               if [ "$(printf '%s\n%s\n' "$cur" "$target" | sort -V | head -1)" = "$cur" ]; then
-                /usr/libexec/PlistBuddy -c "Set :MinimumOSVersion $target" "$p" 2>/dev/null || true
+                if /usr/libexec/PlistBuddy -c "Set :MinimumOSVersion $target" "$p" 2>/dev/null; then
+                  echo "    $cur -> $target  $p"
+                else
+                  echo "    WARN: 写入失败(只读?) $cur -> $target  $p"
+                fi
               fi
             done
           }
-          echo "---- framework MinimumOSVersion(修复前: CocoaPods 下载缓存) ----"
-          find "$HOME/.cocoapods/downloads" -path "*.framework/Info.plist" -print0 2>/dev/null | while IFS= read -r -d '' p; do
-            printf '  %-8s %s\n' "$(/usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "$p" 2>/dev/null || echo '-')" "$p"
-          done
+          echo "---- framework MinimumOSVersion 修复(目标 >= $IOS_MIN 且 >= 二进制 minos) ----"
+          # 顺序很重要: 先改缓存源头, 再改 Pods 副本; 随后 pod install 解包出来的就是新值。
+          bump_fw_min "$HOME/Library/Caches/CocoaPods"
           bump_fw_min "$HOME/.cocoapods/downloads"
-          echo "---- framework MinimumOSVersion(修复前: 当前 Pods) ----"
-          find "$REPO_ROOT/ios/Pods" -path "*.framework/Info.plist" -print0 2>/dev/null | while IFS= read -r -d '' p; do
-            printf '  %-8s %s\n' "$(/usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "$p" 2>/dev/null || echo '-')" "$p"
-          done
           bump_fw_min "$REPO_ROOT/ios/Pods"
           if [ "$USE_SHOREBIRD" = "1" ] && [ "$IPA_SIGNING" != "none" ]; then
             # ================= Shorebird 路径(产物带热更能力) =================
@@ -631,7 +650,9 @@ workflows:
           echo "Runner.app MinimumOSVersion = $APP_MIN (仅作参考, 不参与判定)"
           ver_ge() { [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -1)" = "$2" ]; }
           FW_LIST=/tmp/fw_plists.txt
+          FW_FIX=/tmp/fw_fix.txt
           find "$APP/Frameworks" -maxdepth 2 -name Info.plist -path "*.framework/*" > "$FW_LIST" 2>/dev/null || true
+          : > "$FW_FIX"
           FW_BAD=0
           if [ -s "$FW_LIST" ]; then
             while IFS= read -r p; do
@@ -652,15 +673,70 @@ workflows:
               fi
               if [ "$actual" != "-" ] && ! ver_ge "$declared" "$actual"; then
                 echo "  ERROR: 声明值 $declared < 二进制实际 minos $actual"
-                FW_BAD=1
+                printf '%s|%s\n' "$p" "$actual" >> "$FW_FIX"
               fi
             done < "$FW_LIST"
           else
             echo "WARN: $APP/Frameworks 下未找到 framework 的 Info.plist, 跳过 ITMS-90208 校验"
           fi
-          if [ "$FW_BAD" != "0" ]; then
-            echo "ERROR: ITMS-90208 会复发 —— 上述 framework 声明的最低系统版本低于实际要求"
-            echo "  修复位置: 'Build iOS' 步骤 6.6 段(同时改 ~/.cocoapods/downloads 与 ios/Pods)"
+          # ---- 就地兜底修复 ----
+          # 编译前(Build iOS 6.6)已经改过 Pods 与 CocoaPods 缓存, 但 `flutter build` 内部的
+          # pod install 仍可能从别处解包覆盖。这里直接改最终产物, 然后按原签名信息重签,
+          # 保证交出去的 ipa 一定通过 Apple 的 90208 校验。
+          if [ -s "$FW_FIX" ]; then
+            if [ "$IPA_SIGNING" = "none" ]; then
+              echo "ERROR: 免签包无法就地重签, 请先修好编译前步骤(Build iOS 6.6)"
+              exit 1
+            fi
+            IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null | sed -n 's/.*"\(.*\)"/\1/p' | head -1)"
+            if [ -z "$IDENTITY" ]; then
+              echo "ERROR: keychain 里找不到代码签名证书, 无法就地修复"
+              exit 1
+            fi
+            echo "---- 就地修复 framework 声明值并重签名 (identity: $IDENTITY) ----"
+            while IFS='|' read -r p target; do
+              fw_dir="$(dirname "$p")"
+              echo "  $(/usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "$p" 2>/dev/null) -> $target  $fw_dir"
+              /usr/libexec/PlistBuddy -c "Set :MinimumOSVersion $target" "$p" \
+                || { echo "ERROR: 写入 $p 失败"; exit 1; }
+              codesign --force --sign "$IDENTITY" \
+                --preserve-metadata=identifier,entitlements,flags --timestamp=none "$fw_dir" \
+                || { echo "ERROR: 重签 $fw_dir 失败"; exit 1; }
+            done < "$FW_FIX"
+            echo "  重签 Runner.app(其 sealed resources 已变)"
+            codesign --force --sign "$IDENTITY" \
+              --preserve-metadata=identifier,entitlements,flags --timestamp=none "$APP" \
+              || { echo "ERROR: 重签 Runner.app 失败"; exit 1; }
+            codesign --verify --deep --strict "$APP" \
+              || { echo "ERROR: 重签后签名校验失败"; exit 1; }
+            echo "  ✓ 已修复并重签"
+            while IFS='|' read -r p target; do
+              echo "  复核: $(/usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "$p" 2>/dev/null) $p"
+            done < "$FW_FIX"
+            # shorebird 早前导出的 ipa 里装的是「修改前」的 Runner.app, 不能再用;
+            # 清掉后重新导出, 让新 ipa 一定包含修复后的 framework(且保留 SwiftSupport)。
+            ARCHIVE="build/ios/archive/Runner.xcarchive"
+            EXPORT_PLIST="/Users/builder/export_options.plist"
+            if [ -d "$ARCHIVE" ] && [ -f "$EXPORT_PLIST" ]; then
+              echo "  用修复后的 archive 重新导出 ipa(重签整个 app, 保留 SwiftSupport)"
+              rm -rf build/ios/ipa
+              if xcodebuild -exportArchive \
+                   -archivePath "$ARCHIVE" \
+                   -exportOptionsPlist "$EXPORT_PLIST" \
+                   -exportPath build/ios/ipa > /tmp/export_fixed.log 2>&1; then
+                tail -15 /tmp/export_fixed.log
+                ls -lh build/ios/ipa/ 2>/dev/null || true
+              else
+                echo "  WARN: exportArchive 失败, 回退为手工 zip(使用已重签的 Runner.app, 不含 SwiftSupport)"
+                tail -30 /tmp/export_fixed.log 2>/dev/null || true
+                rm -rf build/ios/ipa
+              fi
+            else
+              echo "  WARN: 无 xcarchive 或 ExportOptions.plist, 走手工 zip"
+              rm -rf build/ios/ipa
+            fi
+          elif [ "$FW_BAD" != "0" ]; then
+            echo "ERROR: ITMS-90208 会复发 —— 上述 framework 缺少 MinimumOSVersion, 无法自动修复"
             exit 1
           fi
           # Shorebird 路径下 shorebird release 已经通过 exportArchive 导出过 ipa, 直接用它
