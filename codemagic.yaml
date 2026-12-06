@@ -117,6 +117,14 @@ workflows:
         #   升级后必须重新发一次 release(旧 release 的补丁仍要用旧版本打)。
         # 3.44.0 存在「iOS 装补丁后崩溃」的引擎 bug, 已废弃。
         SHOREBIRD_FLUTTER_VERSION: 3.44.9
+        # 允许「覆盖重发」同一版本的 release: 1 = 命中已存在的 ios release 时, 先
+        #   `shorebird releases delete` 删掉再重新发布; 0 = 直接报错并提示 bump 版本。
+        # 什么时候需要 1: 上一次基础包只是试打/废弃、没上架, 想用同一个版本号重打。
+        # 什么时候必须 0: 该版本已上架 App Store —— 重发会生成新的 release_id,
+        #   商店里的旧包内嵌的还是旧 id, 之后推的补丁它收不到(补丁等于作废)。
+        # 用完请改回 0。
+        # 当前为 1: 上一次 2.0.4+1 是废弃的试打基础包(未上架), 本次覆盖重发。
+        SHOREBIRD_FORCE_REPUBLISH: "1"
       # ---- 手动签名: 必须配置的环境变量(不要用 ios_signing, 那是自动签名) ----
       # Codemagic → 项目设置 → Environment variables, 建一个变量组(如 ios_credentials),
       # 组里加 3 个变量, 全部勾选 Secret:
@@ -540,14 +548,24 @@ workflows:
             # shellcheck disable=SC2086
             REL_LIST="$("$SHOREBIRD_BIN" releases list 2>/dev/null || true)"
             if [ -n "$APP_VERSION" ] && printf '%s\n' "$REL_LIST" | grep -F "$APP_VERSION" | grep -qi "ios"; then
-              echo "ERROR: Shorebird 已存在 ios release $APP_VERSION, 同一版本不能重复发布"
-              printf '%s\n' "$REL_LIST" | grep -F "$APP_VERSION" || true
-              echo "  解决: 提升 pubspec.yaml 的 version 后重新构建, 例如:"
-              echo "        同版本新构建 -> 2.0.4+3(递增 +build 号)"
-              echo "        发新版本   -> 2.0.5+1(改版本号)"
-              echo "  注意: 不同 version+build 是两个独立 release, 补丁互不通用;"
-              echo "        若 2.0.4 已在 App Store 上架并关闭提交, 请改用新版本号(2.0.5+1)。"
-              exit 1
+              if [ "$SHOREBIRD_FORCE_REPUBLISH" = "1" ]; then
+                # 覆盖重发: 旧包是废弃的试打产物, 删掉同版本 ios release 后重新发布。
+                echo "SHOREBIRD_FORCE_REPUBLISH=1: 删除已存在的 ios release $APP_VERSION 后重发"
+                "$SHOREBIRD_BIN" releases delete \
+                  --release-version="$APP_VERSION" --platform=ios --yes \
+                  || { echo "ERROR: 删除 $APP_VERSION 失败, 请到 console.shorebird.dev 手动删除后重试"; exit 1; }
+                echo "已删除, 开始重新发布 $APP_VERSION"
+              else
+                echo "ERROR: Shorebird 已存在 ios release $APP_VERSION, 同一版本不能重复发布"
+                printf '%s\n' "$REL_LIST" | grep -F "$APP_VERSION" || true
+                echo "  解决(二选一):"
+                echo "    a) 旧包是废弃的试打产物、没上架 -> 把 SHOREBIRD_FORCE_REPUBLISH 设为 1 重跑"
+                echo "       (会先删除该版本 release 再重新发布), 用完记得改回 0"
+                echo "    b) 旧包已经上架/要保留 -> 提升 pubspec.yaml 的 version, 例如"
+                echo "       同版本新构建 -> 递增 build 号;  发新版本 -> 2.0.5+1"
+                echo "  注意: 不同 version+build 是两个独立 release, 补丁互不通用。"
+                exit 1
+              fi
             fi
             # shellcheck disable=SC2086
             "$SHOREBIRD_BIN" release ios $SB_ARGS --export-options-plist="$EXPORT_PLIST"
