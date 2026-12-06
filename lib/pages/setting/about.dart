@@ -34,7 +34,11 @@ class _AboutPageState extends State<AboutPage> {
   /// 热更新验证标记: 不显示在页面上, 只在长按「版本号」弹出的对话框里出现。
   /// 每次打补丁改这里的值(v1 -> v2 -> v3...), 重启 App 两次后看弹窗是否变化,
   /// 即可确认 Shorebird 补丁是否真的下发到了设备。
-  static const String patchTag = '补丁测试 v1';
+  /// 注意: 基础包里是「补丁测试 v1」, 本值只在补丁包中变化, 才能证明补丁真的生效。
+  static const String patchTag = '补丁测试 v2';
+
+  /// 测试标记: 与 patchTag 同口径, 基础包为「测试2」, 补丁包升为「测试3」。
+  static const String testTag = '测试3';
 
   @override
   void initState() {
@@ -168,7 +172,7 @@ class _AboutPageState extends State<AboutPage> {
               const SizedBox(height: 12.0),
               _infoLine('补丁标记', patchTag),
               const SizedBox(height: 12.0),
-              _infoLine('测试标记', '测试2'),
+              _infoLine('测试标记', testTag),
               const SizedBox(height: 22.0),
               SizedBox(
                 height: 42.0,
