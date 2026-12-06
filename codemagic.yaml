@@ -529,6 +529,26 @@ workflows:
             if [ -n "$SHOREBIRD_FLUTTER_VERSION" ]; then
               SB_ARGS="--flutter-version=$SHOREBIRD_FLUTTER_VERSION"
             fi
+            # ---- 版本查重: shorebird 用「version+build」唯一标识一个 release, 同组合
+            #      不能发布两次, 否则会在 archive 跑完(约 2.5 分钟)后才失败:
+            #        It looks like you have an existing ios release for version X.
+            #        Please bump your version number and try again.
+            #      这里先按 pubspec 版本号 grep `releases list`(输出含版本号与平台列),
+            #      命中则直接给出中文指引。解析不到就放行 —— 只提前失败, 不影响正常路径。
+            APP_VERSION="$(grep -E '^version:' pubspec.yaml | head -1 | sed -E 's/^version:[[:space:]]*//' | tr -d '[:space:]')"
+            echo "pubspec version = $APP_VERSION"
+            # shellcheck disable=SC2086
+            REL_LIST="$("$SHOREBIRD_BIN" releases list 2>/dev/null || true)"
+            if [ -n "$APP_VERSION" ] && printf '%s\n' "$REL_LIST" | grep -F "$APP_VERSION" | grep -qi "ios"; then
+              echo "ERROR: Shorebird 已存在 ios release $APP_VERSION, 同一版本不能重复发布"
+              printf '%s\n' "$REL_LIST" | grep -F "$APP_VERSION" || true
+              echo "  解决: 提升 pubspec.yaml 的 version 后重新构建, 例如:"
+              echo "        同版本新构建 -> 2.0.4+3(递增 +build 号)"
+              echo "        发新版本   -> 2.0.5+1(改版本号)"
+              echo "  注意: 不同 version+build 是两个独立 release, 补丁互不通用;"
+              echo "        若 2.0.4 已在 App Store 上架并关闭提交, 请改用新版本号(2.0.5+1)。"
+              exit 1
+            fi
             # shellcheck disable=SC2086
             "$SHOREBIRD_BIN" release ios $SB_ARGS --export-options-plist="$EXPORT_PLIST"
           elif [ "$IPA_SIGNING" = "none" ]; then
