@@ -853,14 +853,43 @@ workflows:
           fi
           SHOREBIRD_BIN="$(command -v shorebird || echo "$HOME/.shorebird/bin/shorebird")"
           [ -x "$SHOREBIRD_BIN" ] || { echo "ERROR: 未找到 shorebird CLI, 请检查 Install Shorebird CLI 步骤"; exit 1; }
+          # 清洗版本号: Codemagic 的 inputs 值可能带首尾空格/换行, 直接拼进
+          # --release-version 会被 shorebird 判为非法参数(UsageException, exit 64)。
+          RELEASE_VERSION="$(printf '%s' "$RELEASE_VERSION" | tr -d '[:space:]')"
+          case "$RELEASE_VERSION" in
+            latest | *+*) ;;
+            *)
+              echo "ERROR: release_version 格式不对: [$RELEASE_VERSION]"
+              echo "  期望形如 2.0.4+1 (与 shorebird releases list 显示的一致)"
+              exit 1
+              ;;
+          esac
+          echo "release_version=[$RELEASE_VERSION]"
+          # 关键: 不要给 patch 传 --flutter-version。
+          #   `release` 支持该选项, 但 `patch` 不接受(会打印 usage 并以 exit 64 退出),
+          #   patch 会自动使用该 release 记录里的 Flutter revision, 也不需要指定。
+          #   这里仍做一次探测, 只有 CLI 明确支持时才传, 兼容未来版本变化。
+          SB_HELP="$("$SHOREBIRD_BIN" patch ios --help 2>&1 || true)"
           SB_ARGS=""
-          if [ -n "$SHOREBIRD_FLUTTER_VERSION" ]; then
+          if [ -n "$SHOREBIRD_FLUTTER_VERSION" ] && printf '%s\n' "$SB_HELP" | grep -q -- "--flutter-version"; then
             SB_ARGS="--flutter-version=$SHOREBIRD_FLUTTER_VERSION"
+            echo "将传入 --flutter-version=$SHOREBIRD_FLUTTER_VERSION"
+          else
+            echo "不传 --flutter-version(patch 自动使用 release 的 Flutter revision)"
           fi
+          echo "+ shorebird patch ios --release-version=$RELEASE_VERSION --track=$SHOREBIRD_TRACK $SB_ARGS --export-options-plist=$EXPORT_PLIST"
           # shellcheck disable=SC2086
           "$SHOREBIRD_BIN" patch ios \
             --release-version="$RELEASE_VERSION" \
             --track="$SHOREBIRD_TRACK" \
             $SB_ARGS \
-            --export-options-plist="$EXPORT_PLIST"
+            --export-options-plist="$EXPORT_PLIST" || {
+            STATUS=$?
+            echo "ERROR: shorebird patch ios 失败(exit $STATUS)"
+            echo "  排查顺序:"
+            echo "    1) release $RELEASE_VERSION 是否真的存在(shorebird releases list)"
+            echo "    2) 是否改了原生代码/资源/依赖 -> 只能重新发版, 不能打补丁"
+            echo "    3) 工具链是否与 release 一致(Flutter 由 release 记录决定, 无需传)"
+            exit "$STATUS"
+          }
     # 补丁不产出 ipa(只上传 patch), 因此不配置 artifacts, 避免产物收集报空
