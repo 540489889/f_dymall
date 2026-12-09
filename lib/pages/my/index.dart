@@ -11,6 +11,7 @@ import 'package:ai_barcode_scanner/ai_barcode_scanner.dart';
 import 'package:get/get.dart';
 import '../../api/order.dart';
 import '../../components/adv_banner.dart';
+import '../../config/index.dart';
 import '../../controller/auth_store.dart';
 import '../../styles/index.dart';
 import 'package:flutter_svg/flutter_svg.dart';
@@ -487,7 +488,8 @@ class _MyPageState extends State<MyPage> {
     _checkLogin(() {
       switch (label) {
         case '余额':
-          Get.toNamed('/my/wallet');
+          // iOS 上架版不注册钱包路由(入口本身也已隐藏, 这里双保险)
+          if (Config.walletVisible) Get.toNamed('/my/wallet');
           break;
         case '积分':
           Get.toNamed('/my/point');
@@ -654,7 +656,8 @@ class _MyPageState extends State<MyPage> {
           Get.toNamed('/my/watching_record');
           break;
         case 'MEMBER_ACCOUNT':
-          Get.toNamed('/my/withdraw_account');
+          // 收款账户: iOS 上架版路由不注册
+          if (Config.walletVisible) Get.toNamed('/my/withdraw_account');
           break;
         case 'ADDRESS_LIST':
           Get.toNamed('/address');
@@ -702,7 +705,8 @@ class _MyPageState extends State<MyPage> {
           Get.toNamed('/seckill');
           break;
         case 'MEMBER_CENTER':
-          Get.toNamed('/my/wallet');
+          // 会员中心(即钱包页): iOS 上架版改为进积分中心
+          Get.toNamed(Config.walletVisible ? '/my/wallet' : '/my/point');
           break;
         case 'GOODS_CATEGORY_PAGE':
           // 与首页金刚区同一套 nav_url 协议: 跳商品列表页(/goods/list), 带一级分类 id 和可选分类名
@@ -896,6 +900,10 @@ class _MyPageState extends State<MyPage> {
       margin: const EdgeInsets.fromLTRB(12.0, 12.0, 12.0, 12.0),
       child: Row(
         children: [
+            // 余额入口: iOS 上架版隐藏(Config.walletVisible=false)。
+            // 对应 /my/wallet 路由也不注册, 避免点到未注册路由; 同时让钱包/提现
+            // 相关类失去引用, 由 AOT tree-shake 掉(App Store 2.5.19 合规)。
+            if (Config.walletVisible) ...<Widget>[
             Expanded(
               child: InkWell(
                 onTap: () => _onStatTap('余额'),
@@ -911,6 +919,7 @@ class _MyPageState extends State<MyPage> {
               ),
             ),
             Container(width: 1.0, height: 32.0, color: const Color(0xFFEEEEEE)),
+            ],
             Expanded(
               child: InkWell(
                 onTap: () => _onStatTap('积分'),

@@ -14,6 +14,7 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
 import '../../api/member.dart';
+import '../../config/index.dart';
 import '../../controller/auth_store.dart';
 import '../../styles/index.dart';
 
@@ -202,17 +203,20 @@ class _PaymentQrcodePageState extends State<PaymentQrcodePage> {
                       ],
                     ),
                   ),
-                  GestureDetector(
-                    onTap: () => Get.toNamed('/my/recharge'),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 14.0, vertical: 6.0),
-                      decoration: BoxDecoration(
-                        border: Border.all(color: FStyle.primaryColor),
-                        borderRadius: BorderRadius.circular(20.0),
+                  // iOS 上架版不展示充值入口(Config.walletVisible=false):
+                  // 充值页路由也不注册, 条件化后相关类与文案随 AOT 一起移除
+                  if (Config.walletVisible)
+                    GestureDetector(
+                      onTap: () => Get.toNamed('/my/recharge'),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 14.0, vertical: 6.0),
+                        decoration: BoxDecoration(
+                          border: Border.all(color: FStyle.primaryColor),
+                          borderRadius: BorderRadius.circular(20.0),
+                        ),
+                        child: Text('去充值', style: TextStyle(fontSize: 13.0, color: FStyle.primaryColor)),
                       ),
-                      child: Text('去充值', style: TextStyle(fontSize: 13.0, color: FStyle.primaryColor)),
                     ),
-                  ),
                 ],
               ),
             ),
@@ -281,8 +285,11 @@ class _PaymentQrcodePageState extends State<PaymentQrcodePage> {
               child: Row(
                 children: <Widget>[
                   _accountItem(auth.point, '积分', '/my/point'),
-                  _vLine(),
-                  _accountItem(auth.balance, '余额', '/my/balance_detail'),
+                  // 余额栏: iOS 上架版隐藏(余额明细路由也不注册)
+                  if (Config.walletVisible) ...<Widget>[
+                    _vLine(),
+                    _accountItem(auth.balance, '余额', '/my/balance_detail'),
+                  ],
                   _vLine(),
                   _accountItem('${auth.couponCount}', '优惠券', '/my/coupon'),
                 ],

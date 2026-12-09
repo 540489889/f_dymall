@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import '../config/index.dart';
 import '../controller/auth_store.dart';
 import '../layouts/index.dart';
 
@@ -129,15 +130,17 @@ final Map<String, Widget> routes = {
  '/order/refund': const OrderRefund(),
  '/order/refund_detail': const OrderRefundDetail(),
 '/order/refund_list': const RefundList(),
- '/my/wallet': const Wallet(),
-'/my/recharge': const Recharge(),
-'/my/balance_detail': const BalanceDetailPage(),
-'/my/recharge_order': const RechargeOrderPage(),
-'/my/withdraw': const WithdrawPage(),
-'/my/withdraw_list': const WithdrawListPage(),
-'/my/withdraw_detail': const WithdrawDetailPage(),
-'/my/withdraw_account': const WithdrawAccountPage(),
-'/my/withdraw_account_edit': const WithdrawAccountEditPage(),
+ // 资金相关路由: iOS 上架版(Config.walletVisible=false)不注册, 让页面类失去引用,
+  // 由 AOT tree-shake 连同其中的「提现/银行卡/收款账户」字符串一起移除。
+  if (Config.walletVisible) '/my/wallet': const Wallet(),
+  if (Config.walletVisible) '/my/recharge': const Recharge(),
+  if (Config.walletVisible) '/my/balance_detail': const BalanceDetailPage(),
+  if (Config.walletVisible) '/my/recharge_order': const RechargeOrderPage(),
+  if (Config.walletVisible) '/my/withdraw': const WithdrawPage(),
+  if (Config.walletVisible) '/my/withdraw_list': const WithdrawListPage(),
+  if (Config.walletVisible) '/my/withdraw_detail': const WithdrawDetailPage(),
+  if (Config.walletVisible) '/my/withdraw_account': const WithdrawAccountPage(),
+  if (Config.walletVisible) '/my/withdraw_account_edit': const WithdrawAccountEditPage(),
 '/my/point': const PointPage(),
 '/my/point_detail': const PointDetailPage(),
 '/my/signin': const SigninPage(),
@@ -183,15 +186,15 @@ const Set<String> authRoutes = {
   '/live',
   // 连麦: 要申请连麦并占用摄像头/麦克风,必须登录
   '/live/link_mic',
-  '/my/wallet',
-  '/my/recharge',
-  '/my/balance_detail',
-  '/my/recharge_order',
-  '/my/withdraw',
-  '/my/withdraw_list',
-  '/my/withdraw_detail',
-  '/my/withdraw_account',
-  '/my/withdraw_account_edit',
+  if (Config.walletVisible) '/my/wallet',
+  if (Config.walletVisible) '/my/recharge',
+  if (Config.walletVisible) '/my/balance_detail',
+  if (Config.walletVisible) '/my/recharge_order',
+  if (Config.walletVisible) '/my/withdraw',
+  if (Config.walletVisible) '/my/withdraw_list',
+  if (Config.walletVisible) '/my/withdraw_detail',
+  if (Config.walletVisible) '/my/withdraw_account',
+  if (Config.walletVisible) '/my/withdraw_account_edit',
   '/my/point',
   '/my/point_detail',
   '/my/signin',

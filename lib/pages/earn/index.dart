@@ -18,6 +18,7 @@ import '../../api/member_point.dart';
 import '../../api/member_signin.dart';
 import '../../api/member_task.dart';
 import '../../components/task_countdown.dart';
+import '../../config/index.dart';
 import '../../controller/earn_preload.dart';
 import '../../controller/main_tab.dart';
 import '../../controller/app_config.dart';
@@ -142,7 +143,9 @@ class _EarnPageState extends State<EarnPage> with WidgetsBindingObserver {
       loadTasks(),
       loadSignin(),
       load(),
-      loadWithdrawAccount(),
+      // iOS 上架版不请求提现账户接口(Config.walletVisible=false),
+      // 同时让 MemberWithdrawApi 失去引用被 tree-shake 掉。
+      if (Config.walletVisible) loadWithdrawAccount(),
     ]);
   }
 
@@ -483,6 +486,10 @@ class _EarnPageState extends State<EarnPage> with WidgetsBindingObserver {
                     crossAxisAlignment: CrossAxisAlignment.center,
                     children: <Widget>[
                       Expanded(child: _headerCoinColumn()),
+                      // iOS 上架版不展示「可提现」与「去领取」:
+                      // 这两块引用了提现账户与 /my/withdraw 路由, 条件化后
+                      // 相关类与方法失去引用, 连同中文字符串一起被 AOT 移除。
+                      if (Config.walletVisible) ...<Widget>[
                       const SizedBox(width: 8.0),
                       Expanded(child: _headerWithdrawColumn()),
                       const SizedBox(width: 8.0),
@@ -493,8 +500,10 @@ class _EarnPageState extends State<EarnPage> with WidgetsBindingObserver {
                           child: _headerClaimButton(),
                         ),
                       ),
+                      ],
                     ],
                   ),
+                  if (Config.walletVisible) ...<Widget>[
                   const SizedBox(height: 12.0),
                   // 底部说明（盒内：半透明白底 + 提现账户收款授权状态;未拉到数据时先显示原说明）
                   Container(
@@ -551,6 +560,7 @@ class _EarnPageState extends State<EarnPage> with WidgetsBindingObserver {
                       ],
                     ),
                   ),
+                  ],
                 ],
               ),
             ),

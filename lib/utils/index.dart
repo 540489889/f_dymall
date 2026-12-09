@@ -7,6 +7,8 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:get/get.dart';
 import 'package:uuid/uuid.dart';
 
+import '../config/index.dart';
+
 class Utils {
   /// 随机字符串
   /// * [len] 字符串长度
@@ -154,7 +156,8 @@ Future<void> launchStringUrl(String url) async {
           target = '/my/signin';
           break;
         case 'MEMBER_CENTER':
-          target = '/my/wallet';
+          // 会员中心即钱包页: iOS 上架版钱包路由未注册, 回落到积分中心
+          target = Config.walletVisible ? '/my/wallet' : '/my/point';
           break;
         case 'GOODS_CATEGORY_PAGE':
           // 商品分类页 = 商品列表页(/goods/list); /goods 是商品详情, 不能用。

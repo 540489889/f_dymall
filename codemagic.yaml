@@ -110,6 +110,20 @@ workflows:
         # 0 = 退回原 flutter build 流程(产物无法热更, 仅用于应急出包)。
         # 注意: 线上包必须是 shorebird release 产物, 否则 shorebird patch 无法生效。
         USE_SHOREBIRD: "1"
+        # iOS 上架包必须关闭钱包/提现/收款账户功能(App Store 2.5.19):
+        #   Config.enableWallet 是 `static const bool.fromEnvironment('ENABLE_WALLET')`,
+        #   只有编译期注入 false, AOT 才能把 `if (Config.enableWallet)` 折叠成 if(false),
+        #   连带提现相关的类、方法、中文字符串一起被 tree-shake 移除;
+        #   否则 '提现' / '现金余额可提现至微信账户' 等文案会留在二进制里被静态扫描命中。
+        #   * 运行时改不了, 服务端开关也改不了 —— 必须编译期传。
+        #   * shorebird release 与后续 shorebird patch 必须传同一个值, 否则两次构建的
+        #     常量池不同, 补丁在服务端链接阶段失败:
+        #       link_failure: base and patch snapshots have differing VM sections
+        #       (signature: "VM data hash differs, VM instructions hash matches")
+        #   * 要在不重新发版的情况下用补丁把钱包/提现功能补回来: 不要改这里,
+        #     而是把 lib/config/index.dart 的 walletPatchOn 改成 true 再打补丁
+        #     (详见该常量注释)。
+        ENABLE_WALLET: "false"
         # shorebird 用哪份 Flutter 构建(传给 --flutter-version), 必须与 environment.flutter
         # 完全一致(当前 3.44.9 / commit 0cae2fc0a4)。
         # 为什么必须钉: 同一个 release 及其后续 patch 必须用同一 Flutter 版本, 否则补丁会被
@@ -556,6 +570,10 @@ workflows:
             if [ -n "$SHOREBIRD_FLUTTER_VERSION" ]; then
               SB_ARGS="--flutter-version=$SHOREBIRD_FLUTTER_VERSION"
             fi
+            # 钱包开关必须编译期注入(见 environment.vars 注释): 不传的话
+            # Config.enableWallet 取默认值 true, 提现相关代码与中文文案会留在包里。
+            # 这里与 patch workflow 用同一变量、同一兜底值, 保证 build args 一致。
+            SB_ARGS="$SB_ARGS --dart-define=ENABLE_WALLET=${ENABLE_WALLET:-false}"
             # ---- 版本查重: shorebird 用「version+build」唯一标识一个 release, 同组合
             #      不能发布两次, 否则会在 archive 跑完(约 2.5 分钟)后才失败:
             #        It looks like you have an existing ios release for version X.
@@ -594,7 +612,7 @@ workflows:
             if [ "$USE_SHOREBIRD" = "1" ]; then
               echo "WARN: IPA_SIGNING=none 时忽略 USE_SHOREBIRD(免签包不能热更)"
             fi
-            flutter build ios --release --no-codesign
+            flutter build ios --release --no-codesign --dart-define=ENABLE_WALLET=${ENABLE_WALLET:-false}
           else
             # 签名: xcode-project use-profiles 已把工程改成 Manual 签名(DEVELOPMENT_TEAM +
             #       PROVISIONING_PROFILE_SPECIFIER), flutter build ios 会按该配置签名并输出 Runner.app。
@@ -605,7 +623,7 @@ workflows:
             #       (2) 更坑的是: xcarchive 成功而 export 失败时 flutter 仍返回成功
             #           (见 flutter_tools build_ios.dart), 于是"构建绿但 Artifacts 为空"。
             #       改成自己把已签名的 Runner.app 按 Payload 结构 zip, 完全绕开 exportArchive。
-            flutter build ios --release
+            flutter build ios --release --dart-define=ENABLE_WALLET=${ENABLE_WALLET:-false}
           fi
           # ---- 定位产物: 新版 flutter 可能只产 xcarchive, 两种路径都兜住 ----
           APP="build/ios/iphoneos/Runner.app"
@@ -799,6 +817,11 @@ workflows:
         BUNDLE_ID: com.chongloutech.lehui
         USE_SHOREBIRD: "1"
         SHOREBIRD_FLUTTER_VERSION: 3.44.9
+        # 必须与 default-workflow 完全一致。改成 "true" 会让补丁在服务端链接阶段失败:
+        #   link_failure: base and patch snapshots have differing VM sections
+        # 若要恢复被 AOT 移除的钱包/提现功能, 不要改这里, 而是把
+        # lib/config/index.dart 的 walletPatchOn 改成 true 后跑本 workflow。
+        ENABLE_WALLET: "false"
         # 补丁下发轨道, 需与 release 时用的 track 一致
         SHOREBIRD_TRACK: stable
       groups:
@@ -877,6 +900,10 @@ workflows:
           else
             echo "不传 --flutter-version(patch 自动使用 release 的 Flutter revision)"
           fi
+          # 钱包开关: 必须与 release 时传的值完全一致, 否则 shorebird 判定 build args
+          # 不一致并拒绝下发补丁。变量与兜底值都取自 environment.vars(ENABLE_WALLET)。
+          SB_ARGS="$SB_ARGS --dart-define=ENABLE_WALLET=${ENABLE_WALLET:-false}"
+          echo "dart-define: ENABLE_WALLET=${ENABLE_WALLET:-false}"
           echo "+ shorebird patch ios --release-version=$RELEASE_VERSION --track=$SHOREBIRD_TRACK $SB_ARGS --export-options-plist=$EXPORT_PLIST"
           # shellcheck disable=SC2086
           "$SHOREBIRD_BIN" patch ios \

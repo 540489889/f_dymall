@@ -26,6 +26,55 @@ class Config {
   /// 是否打印请求/响应日志(仅debug模式生效,排查接口参数用)
   static const bool httpLog = true;
 
+  // ===== 资金功能开关(App Store 2.5.19 合规) =====
+  /// 余额 / 充值 / 提现 / 收款账户 相关功能总开关。
+  /// * Android: 默认 true, 功能完整
+  /// * iOS: 构建时必须传 --dart-define=ENABLE_WALLET=false
+  ///   原因: App Review 以 Guideline 2.5.19(隐藏功能)拒审, 认定 app 内含
+  ///   「现金提现 + 绑定收款账户(银行/转账)」等未申报的金融功能。
+  /// * 必须是 const: 只有编译期常量才能让 AOT 把相关分支连同字符串一起折叠掉。
+  ///   仅靠服务端 is_use 关入口是无效的 —— 中文字符串仍以 UTF-16 形式留在
+  ///   libapp.so / App.framework 里, 静态扫描可直接命中。
+  /// * patch 必须与 release 使用同一个 dart-define, 否则两份构建的常量池不同,
+  ///   服务端链接补丁时报 link_failure(见下面 walletPatchOn 的说明)。
+  /// * 本地打 iOS 包直接引用根目录的 dart_defines_ios.json(内容同上),
+  ///   release / patch 用同一个文件, 不必每次手敲:
+  ///     shorebird release ios --dart-define-from-file=dart_defines_ios.json
+  ///     shorebird patch ios --dart-define-from-file=dart_defines_ios.json
+  ///   CI(Codemagic) 由 codemagic.yaml 的 environment.vars.ENABLE_WALLET 注入,
+  ///   release 与 patch 两个 workflow 均已固定为 "false"。
+  /// * 注意: 业务代码不要直接读本常量, 统一读 [walletVisible]。
+  static const bool enableWallet = bool.fromEnvironment('ENABLE_WALLET', defaultValue: true);
+
+  // ===== 补丁恢复开关(shorebird patch 专用) =====
+  /// 上架包(enableWallet=false)里钱包/提现相关代码已被 AOT 移除, 若要在不重新
+  /// 发版的情况下用 shorebird patch 把它们补回来, 把本常量改成 true 再打补丁:
+  /// 这些类重新变可达, 会随补丁的 Dart 差分一起下发。
+  ///
+  /// 操作顺序(不能错):
+  ///   1) 平时 / 发版: 保持 false, 构建传 --dart-define=ENABLE_WALLET=false
+  ///   2) 要恢复功能: **只**把本行改成 true, patch 命令仍然传
+  ///      --dart-define=ENABLE_WALLET=false(绝不能改成 true)
+  ///   3) 之后每次 patch 都要保持 true, 漏改会退回无钱包状态
+  ///
+  /// 为什么不能直接给 patch 传 ENABLE_WALLET=true:
+  ///   两次构建的 dart-define 集合不同 -> 常量池不同 -> 补丁在服务端链接阶段失败:
+  ///     link_failure: base and patch snapshots have differing VM sections
+  ///     (signature: "VM data hash differs, VM instructions hash matches")
+  ///   改源码常量则 dart-define 集合完全一致, 差异只来自 Dart 代码本身。
+  ///
+  /// 为什么改这里就能补回来:
+  ///   shorebird patch 会用当前源码**重新编译整份 Dart 代码**再与基础包做二进制
+  ///   差分, 所以被 tree-shake 掉的类/字符串会重新进入新快照并随补丁下发。
+  ///   前提是原生代码、资源、Flutter 版本都没变。
+  static const bool walletPatchOn = false;
+
+  /// 界面与路由实际使用的开关(全项目统一读这个, 不要再直接用 enableWallet)。
+  /// * 两者都是 const, `||` 在编译期折叠:
+  ///   release(false || false) -> false, 分支与中文字符串被 AOT 移除
+  ///   patch  (false || true)  -> true,  代码保留并进入补丁
+  static const bool walletVisible = enableWallet || walletPatchOn;
+
   // ===== 门店地图 =====
   /// 高德地图 Web服务 key(静态地图 restapi.amap.com/v3/staticmap 用)
   /// * 高德开放平台 -> 应用 -> 添加key -> 服务平台选「Web服务」
