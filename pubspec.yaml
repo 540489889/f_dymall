@@ -6,7 +6,10 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 
 # The following defines the version and build number for your application.
 # A version number is three numbers separated by dots, like 1.2.43
-version: 2.0.4+2041
+# * build 号(2042)必须全局单调递增: App Store 的 CFBundleVersion 跨版本也不允许回退
+# * shorebird 用 version+build 唯一标识一个 release, 与 2.0.4+2041 是两个独立 release,
+#   补丁互不通用(旧 release 的补丁仍要用旧版本号打)
+version: 2.0.5+2042
 
 environment:
   sdk: ^3.11.3

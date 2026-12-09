@@ -4,7 +4,7 @@
 /// -> 底部主按钮(未开启: 开启未成年模式 / 已开启: 关闭未成年模式)。
 /// * 开启流程: 勾选同意 -> 设置独立四位数字密码 -> 二次确认 -> 生效
 /// * 关闭流程: 输入已设置的密码校验通过后关闭
-/// * 生效范围(拦截点): 直播/短剧/聊天/充值提现等(见 lib/utils/teen_mode.dart)
+/// * 生效范围(拦截点): 直播/短剧/聊天/充值等(见 lib/utils/teen_mode.dart)
 library;
 
 import 'package:flutter/material.dart';
@@ -64,7 +64,7 @@ class _TeenModePageState extends State<TeenModePage> {
               const SizedBox(height: 24.0),
               const _IntroText(
                   '在未成年模式中，我们精选了适合未成年人浏览的内容。但此模式下无法进行领取积分、'
-                  '提现、开通会员等操作，也无法观看直播、短剧和使用私信聊天。'),
+                  '开通会员等操作，也无法观看直播、短剧和使用私信聊天。'),
               const SizedBox(height: 14.0),
               const _IntroText(
                   '开启未成年模式后，如需恢复正常使用，需由监护人输入独立密码手动关闭，'

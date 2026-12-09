@@ -137,8 +137,9 @@ workflows:
         # 什么时候必须 0: 该版本已上架 App Store —— 重发会生成新的 release_id,
         #   商店里的旧包内嵌的还是旧 id, 之后推的补丁它收不到(补丁等于作废)。
         # 用完请改回 0。
-        # 当前为 1: 上一次 2.0.4+1 是废弃的试打基础包(未上架), 本次覆盖重发。
-        SHOREBIRD_FORCE_REPUBLISH: "1"
+        # 当前为 0: 本次发 2.0.5+2042 是全新版本号, 不会命中已有 release,
+        #   保持 0 可避免误删一个已上架的 release(删了商店旧包就收不到补丁)。
+        SHOREBIRD_FORCE_REPUBLISH: "0"
       # ---- 手动签名: 必须配置的环境变量(不要用 ios_signing, 那是自动签名) ----
       # Codemagic → 项目设置 → Environment variables, 建一个变量组(如 ios_credentials),
       # 组里加 3 个变量, 全部勾选 Secret:
