@@ -54,6 +54,8 @@ app.*.map.json
 /generated-images/
 /ohos.zip
 /android/deps.txt
+# APK/IPA 二进制字符串自查用的解压目录(scripts 里的检查命令会重建)
+/_apkcheck/
 
 # 本地 patch 插件工程的构建缓存
 local_patches/**/.gradle/
