@@ -140,6 +140,8 @@ class _IndexPageState extends State<IndexPage> with SingleTickerProviderStateMix
   Worker? _goodsFormatWorker;
   // 监听 goods_list_config(商品列表字段开关)的 worker: 配置异步到达后重建商品卡片
   Worker? _goodsListCfgWorker;
+  // 监听首页板块开关(is_self 等)的 worker: 配置晚于首屏返回时重建, 否则板块会一直按默认状态
+  Worker? _homeSectionCfgWorker;
   // 热搜词(/api/goods/hotSearchWords): 在搜索框内轮播展示, 每 10s 换一个
   List<String> hotWords = <String>[];
   int hotWordIndex = 0;
@@ -1042,6 +1044,11 @@ void initState() {
     if (!mounted) return;
     if (AppConfig.to.config.containsKey('goods_list_config')) setState(() {});
   });
+  // 首页板块开关(is_self 等)同理: 首屏渲染时配置可能还没回来, 到了就重建一次,
+  // 否则自营板块会一直停留在「默认显示」的状态, 后台关掉也不生效
+  _homeSectionCfgWorker = ever(AppConfig.to.data, (_) {
+    if (mounted) setState(() {});
+  });
   scrollController.addListener(_onScroll);
 
   // 预拉「我的」页首屏数据(启动时已拉过就跳过, 幂等): 进「我的」时首帧就有内容
@@ -1825,6 +1832,7 @@ void initState() {
     _connectivitySub?.cancel();
     _goodsFormatWorker?.dispose();
     _goodsListCfgWorker?.dispose();
+    _homeSectionCfgWorker?.dispose();
     _hotWordTimer?.cancel();
     _bannerTimer?.cancel();
     scrollController.dispose();
@@ -2469,10 +2477,14 @@ void initState() {
               child: _buildLiveAds(liveBottomInfo ?? const []),
             ),
 
-            // 乐惠自营专区板块(直播板块下方; 接口无数据时组件自身隐藏)
-            SliverToBoxAdapter(
-              child: SelfSupportSection(key: selfSupportKey),
-            ),
+            // 乐惠自营专区板块(直播板块下方)
+            // * 后台 /api/config/init 的 is_self == "0" 时整块不渲染(连接口都不请求)
+            // * 未配置该字段时保持显示, 避免后端漏配导致既有板块消失
+            // * 显示时接口无数据仍由组件自身隐藏
+            if (AppConfig.to.showSelf)
+              SliverToBoxAdapter(
+                child: SelfSupportSection(key: selfSupportKey),
+              ),
 
             // 热门短剧板块(后台 is_short_movie == "1" 时显示; 叠加 SDK 就绪/有数据条件, 否则整体隐藏)
             if (AppConfig.to.showHotDrama) const SliverToBoxAdapter(child: HotDramaSection()),

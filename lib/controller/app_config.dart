@@ -31,6 +31,18 @@ class AppConfig extends GetxController {
   /// * /api/config/init 的 is_short_movie == "1" 时显示, 其他(缺失/0/空)不显示
   bool get showHotDrama => '${data.value['is_short_movie'] ?? ''}'.trim() == '1';
 
+  /// 首页「乐惠自营」板块显示开关
+  /// * /api/config/init 的 is_self 为 0 / "0" / false / "false" 时隐藏
+  /// * 与 is_short_movie 相反: 自营是既有板块, 字段未下发时不能让它凭空消失,
+  ///   故默认显示, 只有后台明确关掉才隐藏
+  /// * 兼容后端返回字符串("1"/"0")或布尔(true/false)两种写法
+  bool get showSelf {
+    final dynamic raw = data.value['is_self'];
+    if (raw == null) return true;
+    final String v = '$raw'.trim().toLowerCase();
+    return v != '0' && v != 'false';
+  }
+
   /// 首页商品数据源开关
   /// * /api/config/init 的 is_pinduoduo == "1" 时, 分类 tab 与商品列表走拼多多接口
   ///   (/pdd/api/goods/recommendType + /pdd/api/goods/recommend),
